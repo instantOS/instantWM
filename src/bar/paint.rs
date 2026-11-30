@@ -1,5 +1,7 @@
 use crate::types::{ColorScheme, Rect, Rgba, Size};
 
+use std::sync::Arc;
+
 /// Which color of the active [`ColorScheme`] a shape or text cell uses.
 ///
 /// Replaces dwm's `invert` boolean, which meant the same thing in both
@@ -80,7 +82,11 @@ pub trait BarPainter {
     /// Blit non-premultiplied RGBA8 pixels (row-major, 4 bytes per pixel)
     /// scaled to exactly fill `destination`. Used for compositor-rendered
     /// tray icons; alpha is blended over existing content.
-    fn blit_rgba(&mut self, destination: Rect, source_size: Size, src_rgba: &[u8]);
+    ///
+    /// Pixels arrive as a shared [`Arc`] because backends may cache per-icon
+    /// state keyed by the buffer's identity; callers must replace the `Arc`
+    /// (never mutate it in place) whenever the pixels change.
+    fn blit_rgba(&mut self, destination: Rect, source_size: Size, src_rgba: &Arc<[u8]>);
 }
 
 #[cfg(test)]

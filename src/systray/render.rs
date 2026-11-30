@@ -154,7 +154,7 @@ mod tests {
             &mut self,
             destination: Rect,
             source_size: crate::types::Size,
-            src_rgba: &[u8],
+            src_rgba: &std::sync::Arc<[u8]>,
         ) {
             assert!(
                 src_rgba.len() >= (source_size.w as usize) * (source_size.h as usize) * 4,

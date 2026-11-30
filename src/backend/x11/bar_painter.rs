@@ -58,7 +58,7 @@ impl BarPainter for X11BarPainter<'_> {
         bounds.right()
     }
 
-    fn blit_rgba(&mut self, destination: Rect, source_size: Size, src_rgba: &[u8]) {
+    fn blit_rgba(&mut self, destination: Rect, source_size: Size, src_rgba: &std::sync::Arc<[u8]>) {
         if destination.w <= 0 || destination.h <= 0 {
             return;
         }
