@@ -412,9 +412,6 @@ fn apply_float_rule(
                 geo.work_rect.h,
             );
         }
-        RuleFloat::Scratchpad => {
-            client.set_placement(ClientPlacement::Floating);
-        }
         RuleFloat::Float => {
             client.set_placement(ClientPlacement::Floating);
             // Pin the top edge to the work area so a client-requested position

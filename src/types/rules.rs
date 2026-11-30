@@ -25,11 +25,6 @@ pub enum RuleFloat {
     FloatCenter,
     /// Fullscreen floating window.
     FloatFullscreen,
-    /// Legacy floating-only variant.
-    ///
-    /// This does not grant the scratchpad role; use [`Rule::scratchpad`] for
-    /// that. It remains accepted for backwards-compatible configurations.
-    Scratchpad,
 }
 
 /// Selects a monitor for a rule or IPC command.

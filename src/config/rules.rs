@@ -35,7 +35,7 @@ pub fn get_rules() -> Vec<Rule> {
         // --- Scratchpad ---
         // Launcher identity (`org.instantos.scratchpad.<name>`) promotes real
         // scratchpads before rules run; this keeps duplicate names floating.
-        rule(SCRATCHPAD_CLASS, RuleFloat::Scratchpad),
+        rule(SCRATCHPAD_CLASS, RuleFloat::Float),
         // --- Fullscreen floating (takes full screen but stays floating) ---
         rule("kdeconnect.daemon", RuleFloat::FloatFullscreen),
         rule("Panther", RuleFloat::FloatFullscreen),
