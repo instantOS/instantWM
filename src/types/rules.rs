@@ -25,7 +25,10 @@ pub enum RuleFloat {
     FloatCenter,
     /// Fullscreen floating window.
     FloatFullscreen,
-    /// Scratchpad window.
+    /// Legacy floating-only variant.
+    ///
+    /// This does not grant the scratchpad role; use [`Rule::scratchpad`] for
+    /// that. It remains accepted for backwards-compatible configurations.
     Scratchpad,
 }
 
@@ -255,6 +258,18 @@ pub struct Rule {
     /// Matched windows are managed without a WM border.
     #[serde(default)]
     pub borderless: bool,
+    /// Scratchpad role to grant when this rule first manages a window.
+    ///
+    /// The value is the scratchpad name. Promotion happens only during initial
+    /// rule application, and the window is left visible. A name already held by
+    /// an existing scratchpad is rejected, leaving the window as an ordinary
+    /// floating window. Rule tags are ignored while the scratchpad role owns
+    /// the window, and this takes precedence over `is_floating`.
+    ///
+    /// Windows advertising an `org.instantos.scratchpad.<name>` identity are
+    /// classified before rules run and are not affected by this field.
+    #[serde(default)]
+    pub scratchpad: Option<Cow<'static, str>>,
 }
 
 impl Rule {
@@ -323,7 +338,16 @@ mod tests {
             monitor: MonitorSelector::Any,
             geometry: None,
             borderless: false,
+            scratchpad: None,
         }
+    }
+
+    #[test]
+    fn scratchpad_role_parses_from_config() {
+        let rule: Rule = toml::from_str("class = 'notes-app'\nscratchpad = 'notes'\n").unwrap();
+        assert_eq!(rule.class.as_deref(), Some("notes-app"));
+        assert_eq!(rule.scratchpad.as_deref(), Some("notes"));
+        assert_eq!(rule.is_floating, None);
     }
 
     #[test]

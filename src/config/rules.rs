@@ -33,6 +33,8 @@ pub fn get_rules() -> Vec<Rule> {
         // --- Centered floating ---
         rule("instantfloat", RuleFloat::FloatCenter),
         // --- Scratchpad ---
+        // Launcher identity (`org.instantos.scratchpad.<name>`) promotes real
+        // scratchpads before rules run; this keeps duplicate names floating.
         rule(SCRATCHPAD_CLASS, RuleFloat::Scratchpad),
         // --- Fullscreen floating (takes full screen but stays floating) ---
         rule("kdeconnect.daemon", RuleFloat::FloatFullscreen),
@@ -58,5 +60,6 @@ fn rule(class: &'static str, float: RuleFloat) -> Rule {
         monitor: MonitorSelector::Any,
         geometry: None,
         borderless: false,
+        scratchpad: None,
     }
 }

@@ -113,6 +113,7 @@ pub fn handle_pending_tmp_rule(
                 monitor: on_monitor.unwrap_or_default(),
                 geometry,
                 borderless,
+                scratchpad: None,
             };
 
             let id = NEXT_PENDING_TMP_RULE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -230,6 +231,7 @@ mod tests {
                 monitor: MonitorSelector::Any,
                 geometry: None,
                 borderless: false,
+                scratchpad: None,
             },
             deadline: Instant::now() - Duration::from_secs(1),
         });

@@ -100,6 +100,11 @@ struct RulesApplied {
     position: InitialRulePosition,
     /// Monitor owning the client once rules ran; a monitor rule may move it.
     monitor_id: MonitorId,
+    /// Tags the client had before rule application cleared them.
+    ///
+    /// Scratchpad promotion snapshots this value as the restore target, so a
+    /// later `scratchpad restore` returns the window to its pre-rule tags.
+    original_tags: TagMask,
 }
 
 /// Apply rules to `win`; `None` means `win` is not managed.
@@ -149,12 +154,14 @@ fn apply_rules_impl(
         return Some(RulesApplied {
             position: InitialRulePosition::Default,
             monitor_id,
+            original_tags: client.tags,
         });
     }
 
     if let Some(name) = new_scratchpad_name {
         // Launcher identity owns this initial role. Generic backend
         // stickiness is not an ordinary preference to restore later.
+        let original_tags = client.tags;
         client.is_sticky = false;
         let _ = client.promote_to_scratchpad(monitor_id, &name, None, content.w, content.h);
         if let Ok(rect) = crate::floating::scratchpad::default_regular_scratchpad_rect(
@@ -170,10 +177,12 @@ fn apply_rules_impl(
         return Some(RulesApplied {
             position: InitialRulePosition::Center,
             monitor_id,
+            original_tags,
         });
     }
 
     // --- Initialise fields we are about to set -------------------------------
+    let original_tags = client.tags;
     client.set_placement(initial_policy);
     client.set_tag_mask(TagMask::EMPTY);
 
@@ -181,6 +190,7 @@ fn apply_rules_impl(
     let mut applied = RulesApplied {
         position: InitialRulePosition::Default,
         monitor_id,
+        original_tags,
     };
 
     // Pending tmp rules are tried before config rules, only on initial
@@ -205,7 +215,7 @@ fn apply_rules_impl(
             .position(|p| p.rule.matches(&props.class, &props.instance, &props.title));
         if let Some(idx) = matched_idx {
             let entry = state.behavior.pending_tmp_rules.remove(idx);
-            apply_rule(state, win, &entry.rule, &mut applied);
+            apply_rule(state, win, &entry.rule, application, &mut applied);
             matched_pending = true;
         }
     }
@@ -220,12 +230,20 @@ fn apply_rules_impl(
             .find(|rule| rule.matches(&props.class, &props.instance, &props.title))
             .cloned();
         if let Some(rule) = matched_rule {
-            apply_rule(state, win, &rule, &mut applied);
+            apply_rule(state, win, &rule, application, &mut applied);
         }
     }
 
     // --- Clamp tags to the valid tag mask ------------------------------------
-    clamp_client_tags(state, win, applied.monitor_id, tag_mask, launch_context);
+    // A scratchpad owns its role tag; clamping would strip it and fall back to
+    // the monitor's ordinary tags.
+    let is_scratchpad = state
+        .model
+        .client(win)
+        .is_some_and(|client| client.is_scratchpad());
+    if !is_scratchpad {
+        clamp_client_tags(state, win, applied.monitor_id, tag_mask, launch_context);
+    }
 
     Some(applied)
 }
@@ -422,9 +440,30 @@ fn apply_rule(
     state: &mut CoreState,
     win: WindowId,
     rule: &crate::types::Rule,
+    application: RuleApplication,
     applied: &mut RulesApplied,
 ) {
     applied.monitor_id = apply_monitor_rule(state, win, applied.monitor_id, rule);
+
+    // Scratchpad role assignment is a first-manage transition. Resolve the
+    // requested name before borrowing the monitor mutably: a name already held
+    // by an existing scratchpad is left to the fallback below. Property refreshes
+    // still keep the window floating, but never grant the role retroactively.
+    let scratchpad_requested = rule.scratchpad.is_some();
+    let requested_scratchpad = (application == RuleApplication::Initial)
+        .then_some(rule.scratchpad.as_deref())
+        .flatten();
+    let scratchpad_name =
+        requested_scratchpad.filter(|name| state.model.scratchpad_find(name).is_none());
+    if let Some(name) = requested_scratchpad
+        && scratchpad_name.is_none()
+    {
+        log::warn!(
+            "window {}: scratchpad '{}' is already in use; leaving the window floating",
+            win.0,
+            name
+        );
+    }
 
     let monitor = state
         .model
@@ -437,6 +476,8 @@ fn apply_rule(
         monitor_rect: monitor.monitor_rect,
         work_rect: monitor.work_rect(),
     };
+    let restore_focus = monitor.selected.filter(|&selected| selected != win);
+    let content = monitor.visible_content_rect();
     let c = monitor
         .client_mut(win)
         .expect("rule application reports the client's owning monitor");
@@ -446,18 +487,61 @@ fn apply_rule(
         c.is_sticky = true;
     }
 
-    // A geometry is a floating-mode instruction even when the rule
-    // does not spell out `is_floating`.
-    let effective_float = rule
-        .is_floating
-        .or_else(|| rule.geometry.is_some().then_some(RuleFloat::Float));
-    if let Some(ref float_rule) = effective_float {
-        apply_float_rule(c, float_rule, geo);
-        applied.position = match float_rule {
-            RuleFloat::FloatCenter => InitialRulePosition::Center,
-            RuleFloat::FloatFullscreen => InitialRulePosition::Preserve,
-            _ => InitialRulePosition::Default,
-        };
+    let mut promoted = false;
+    if let Some(name) = scratchpad_name {
+        // `apply_rules_impl` clears inherited tags before matching. Restore
+        // the pre-rule value so promotion snapshots the window's real tags as
+        // the target for a later `scratchpad restore`.
+        c.set_tag_mask(applied.original_tags);
+        if let Err(error) =
+            c.promote_to_scratchpad(applied.monitor_id, name, None, content.w, content.h)
+        {
+            c.set_tag_mask(TagMask::EMPTY);
+            log::warn!(
+                "window {}: could not promote to scratchpad '{}': {}; leaving the window floating",
+                win.0,
+                name,
+                error
+            );
+        } else {
+            if rule.geometry.is_none()
+                && let Ok(rect) = crate::floating::scratchpad::default_regular_scratchpad_rect(
+                    content,
+                    if rule.borderless { 0 } else { c.border_width },
+                )
+            {
+                c.geo = rect;
+                c.set_preferred_floating_size(rect.size());
+            }
+            if let Some(scratchpad) = c.scratchpad_mut() {
+                scratchpad.remember_focus(restore_focus);
+            }
+            promoted = true;
+        }
+    }
+
+    if scratchpad_requested {
+        // A scratchpad owns its placement. When promotion was skipped (taken
+        // or empty name), keep the window floating rather than letting
+        // `is_floating` put it back into the tiling layout.
+        if !promoted {
+            c.set_placement(ClientPlacement::Floating);
+        }
+        applied.position = InitialRulePosition::Center;
+    } else {
+        // A geometry is a floating-mode instruction even when the rule
+        // does not spell out `is_floating`.
+        let effective_float = rule
+            .is_floating
+            .or_else(|| rule.geometry.is_some().then_some(RuleFloat::Float));
+        if let Some(ref float_rule) = effective_float {
+            apply_float_rule(c, float_rule, geo);
+            applied.position = match float_rule {
+                RuleFloat::FloatCenter => InitialRulePosition::Center,
+                RuleFloat::FloatFullscreen => InitialRulePosition::Preserve,
+                _ => InitialRulePosition::Default,
+            };
+        }
     }
     if let Some(geometry) = rule.geometry {
         apply_geometry_rule(c, geometry, geo);
@@ -468,7 +552,9 @@ fn apply_rule(
         c.border_width = 0;
         c.old_border_width = 0;
     }
-    c.update_tag_mask(|tags| tags | rule.tags);
+    if !promoted {
+        c.update_tag_mask(|tags| tags | rule.tags);
+    }
 }
 
 /// Move `win` from `current` to the monitor named in `rule.monitor`, if any,
@@ -620,6 +706,34 @@ mod tests {
     };
     use crate::types::{Client, ClientMode, Monitor, Rect, RuleFloat, TagMask, WindowId};
 
+    /// Rule state with one 1200x800 monitor and three tags (tag 2 selected).
+    fn scratchpad_rule_setup(rule: crate::types::Rule) -> (CoreState, crate::types::MonitorId) {
+        let mut state = CoreState::default();
+        state.model.tags.num_tags = 3;
+        let mut monitor = Monitor::new_with_values();
+        monitor.monitor_rect = Rect::new(0, 0, 1200, 800);
+        monitor.available_rect = monitor.monitor_rect;
+        monitor.set_selected_tags(TagMask::single(2).unwrap());
+        let monitor_id = state.model.monitors.push(monitor);
+        state.config.bindings.rules = vec![rule];
+        (state, monitor_id)
+    }
+
+    /// A rule that turns `notes-app` windows into the `notes` scratchpad.
+    fn notes_scratchpad_rule() -> crate::types::Rule {
+        crate::types::Rule {
+            class: Some(std::borrow::Cow::Borrowed("notes-app")),
+            instance: None,
+            title: None,
+            tags: TagMask::EMPTY,
+            is_floating: None,
+            monitor: crate::types::MonitorSelector::Any,
+            geometry: None,
+            borderless: false,
+            scratchpad: Some(std::borrow::Cow::Borrowed("notes")),
+        }
+    }
+
     #[test]
     fn property_title_change_dirties_bar_without_queueing_layout() {
         let mut wm = Wm::new(crate::backend::WaylandBackendData::default());
@@ -701,6 +815,7 @@ mod tests {
             monitor: MonitorSelector::Index(1),
             geometry: None,
             borderless: false,
+            scratchpad: None,
         }];
         let win = WindowId(42);
         add_client(
@@ -899,6 +1014,7 @@ mod tests {
                     monitor: crate::types::MonitorSelector::Any,
                     geometry: None,
                     borderless: false,
+                    scratchpad: None,
                 },
                 deadline: std::time::Instant::now() + std::time::Duration::from_secs(60),
             });
@@ -933,6 +1049,7 @@ mod tests {
             monitor: MonitorSelector::Any,
             geometry: None,
             borderless: false,
+            scratchpad: None,
         }];
         let win = WindowId(44);
         add_client(
@@ -978,6 +1095,7 @@ mod tests {
             monitor: MonitorSelector::Any,
             geometry: None,
             borderless: false,
+            scratchpad: None,
         }];
 
         let win = WindowId(42);
@@ -1021,6 +1139,7 @@ mod tests {
             monitor: MonitorSelector::Any,
             geometry: None,
             borderless: false,
+            scratchpad: None,
         }];
 
         let win = WindowId(43);
@@ -1135,6 +1254,188 @@ mod tests {
     }
 
     #[test]
+    fn scratchpad_rule_promotes_on_initial_manage() {
+        let (mut state, monitor_id) = scratchpad_rule_setup(notes_scratchpad_rule());
+        let win = WindowId(46);
+        add_client(
+            &mut state.model,
+            monitor_id,
+            Client {
+                win,
+                tags: TagMask::single(2).unwrap(),
+                ..Default::default()
+            },
+        );
+
+        let outcome = apply_initial_rules(
+            &mut state,
+            win,
+            &WindowProperties {
+                class: "notes-app".to_string(),
+                ..Default::default()
+            },
+            None,
+        );
+
+        let client = state.model.client(win).unwrap();
+        assert_eq!(outcome.position, InitialRulePosition::Center);
+        assert!(outcome.changed);
+        assert!(client.is_scratchpad());
+        assert!(client.is_scratchpad_visible());
+        assert_eq!(client.tags, TagMask::SCRATCHPAD);
+        assert!(client.mode().is_normal_floating());
+        let scratchpad = client.scratchpad().unwrap();
+        assert_eq!(scratchpad.name(), "notes");
+        assert_eq!(scratchpad.original_tags(), TagMask::single(2).unwrap());
+    }
+
+    #[test]
+    fn scratchpad_rule_does_not_promote_on_property_refresh() {
+        let (mut state, monitor_id) = scratchpad_rule_setup(notes_scratchpad_rule());
+        let win = WindowId(47);
+        add_client(
+            &mut state.model,
+            monitor_id,
+            Client {
+                win,
+                ..Default::default()
+            },
+        );
+
+        apply_property_change(
+            &mut state,
+            win,
+            &WindowProperties {
+                class: "notes-app".to_string(),
+                ..Default::default()
+            },
+        );
+
+        let client = state.model.client(win).unwrap();
+        assert!(!client.is_scratchpad());
+        assert!(client.mode().is_normal_floating());
+        assert_ne!(client.tags, TagMask::SCRATCHPAD);
+    }
+
+    #[test]
+    fn scratchpad_rule_keeps_taken_name_floating() {
+        let (mut state, monitor_id) = scratchpad_rule_setup(notes_scratchpad_rule());
+
+        let existing = WindowId(48);
+        add_client(
+            &mut state.model,
+            monitor_id,
+            Client {
+                win: existing,
+                ..Default::default()
+            },
+        );
+        state
+            .model
+            .client_mut(existing)
+            .unwrap()
+            .promote_to_scratchpad(monitor_id, "notes", None, 1200, 800)
+            .unwrap();
+
+        let win = WindowId(49);
+        add_client(
+            &mut state.model,
+            monitor_id,
+            Client {
+                win,
+                ..Default::default()
+            },
+        );
+        let outcome = apply_initial_rules(
+            &mut state,
+            win,
+            &WindowProperties {
+                class: "notes-app".to_string(),
+                ..Default::default()
+            },
+            None,
+        );
+
+        let client = state.model.client(win).unwrap();
+        assert!(!client.is_scratchpad());
+        assert!(client.mode().is_normal_floating());
+        assert_eq!(outcome.position, InitialRulePosition::Center);
+    }
+
+    #[test]
+    fn scratchpad_rule_empty_name_falls_back_to_floating() {
+        let mut rule = notes_scratchpad_rule();
+        rule.scratchpad = Some(std::borrow::Cow::Borrowed(""));
+        let (mut state, monitor_id) = scratchpad_rule_setup(rule);
+        let win = WindowId(51);
+        add_client(
+            &mut state.model,
+            monitor_id,
+            Client {
+                win,
+                ..Default::default()
+            },
+        );
+
+        let outcome = apply_initial_rules(
+            &mut state,
+            win,
+            &WindowProperties {
+                class: "notes-app".to_string(),
+                ..Default::default()
+            },
+            None,
+        );
+
+        let client = state.model.client(win).unwrap();
+        assert!(!client.is_scratchpad());
+        assert!(client.mode().is_normal_floating());
+        assert_ne!(client.tags, TagMask::SCRATCHPAD);
+        assert_eq!(outcome.position, InitialRulePosition::Center);
+    }
+
+    #[test]
+    fn scratchpad_rule_ignores_tags_and_honors_geometry() {
+        let mut rule = notes_scratchpad_rule();
+        rule.tags = TagMask::single(3).unwrap();
+        rule.is_floating = Some(RuleFloat::Tiled);
+        rule.geometry = Some(crate::types::RuleGeometry {
+            x: 10,
+            y: 20,
+            width: 400,
+            height: 300,
+        });
+        let (mut state, monitor_id) = scratchpad_rule_setup(rule);
+        let win = WindowId(50);
+        add_client(
+            &mut state.model,
+            monitor_id,
+            Client {
+                win,
+                ..Default::default()
+            },
+        );
+
+        let outcome = apply_initial_rules(
+            &mut state,
+            win,
+            &WindowProperties {
+                class: "notes-app".to_string(),
+                ..Default::default()
+            },
+            None,
+        );
+
+        let client = state.model.client(win).unwrap();
+        let work = state.model.monitor(monitor_id).unwrap().work_rect();
+        assert!(client.is_scratchpad());
+        assert_eq!(client.tags, TagMask::SCRATCHPAD);
+        assert!(client.mode().is_normal_floating());
+        assert_eq!(client.geo, Rect::new(work.x + 10, work.y + 20, 400, 300));
+        assert_eq!(outcome.position, InitialRulePosition::Preserve);
+    }
+
+    #[test]
     fn initial_fullscreen_float_rule_preserves_assigned_geometry() {
         use crate::types::{MonitorSelector, Rect, Rule, RuleFloat};
         use std::borrow::Cow;
@@ -1156,6 +1457,7 @@ mod tests {
             monitor: MonitorSelector::Any,
             geometry: None,
             borderless: false,
+            scratchpad: None,
         }];
 
         let win = WindowId(44);
@@ -1213,6 +1515,7 @@ mod tests {
             monitor: MonitorSelector::Any,
             geometry: None,
             borderless: false,
+            scratchpad: None,
         }];
 
         let win = WindowId(47);
@@ -1309,6 +1612,7 @@ mod tests {
                 height: 600,
             }),
             borderless: true,
+            scratchpad: None,
         }];
 
         let win = WindowId(45);
@@ -1360,6 +1664,7 @@ mod tests {
             monitor: MonitorSelector::Any,
             geometry: None,
             borderless: true,
+            scratchpad: None,
         }];
 
         let win = WindowId(46);
@@ -1406,6 +1711,7 @@ mod tests {
             monitor: MonitorSelector::Any,
             geometry: None,
             borderless: true,
+            scratchpad: None,
         }];
         let win = WindowId(49);
         add_client(
@@ -1476,6 +1782,7 @@ mod tests {
             monitor: MonitorSelector::Name("DP-1".to_owned()),
             geometry: None,
             borderless: false,
+            scratchpad: None,
         }];
 
         let win = WindowId(48);
