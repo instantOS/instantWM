@@ -394,7 +394,13 @@ pub(crate) fn render_hit_caches_for_test(core: &mut WmCore) {
             bounds.right()
         }
 
-        fn blit_rgba(&mut self, _destination: Rect, _source_size: Size, _src_rgba: &[u8]) {}
+        fn blit_rgba(
+            &mut self,
+            _destination: Rect,
+            _source_size: Size,
+            _src_rgba: &std::sync::Arc<[u8]>,
+        ) {
+        }
     }
 
     for snapshot in

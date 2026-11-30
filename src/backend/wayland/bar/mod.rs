@@ -8,6 +8,8 @@ mod async_render;
 mod buffer;
 mod text;
 
+use std::sync::Arc;
+
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::Transform;
@@ -198,9 +200,12 @@ impl BarPainter for BarRasterizer {
         bounds.right()
     }
 
-    fn blit_rgba(&mut self, destination: Rect, source_size: Size, src_rgba: &[u8]) {
-        self.canvas
-            .blit_rgba(self.physical_rect(destination), src_rgba, source_size);
+    fn blit_rgba(&mut self, destination: Rect, source_size: Size, src_rgba: &Arc<[u8]>) {
+        self.canvas.blit_rgba(
+            self.physical_rect(destination),
+            src_rgba.as_ref(),
+            source_size,
+        );
     }
 }
 

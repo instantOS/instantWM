@@ -561,7 +561,12 @@ mod tests {
             bounds.x + bounds.w
         }
 
-        fn blit_rgba(&mut self, destination: Rect, source_size: Size, src_rgba: &[u8]) {
+        fn blit_rgba(
+            &mut self,
+            destination: Rect,
+            source_size: Size,
+            src_rgba: &std::sync::Arc<[u8]>,
+        ) {
             assert!(
                 src_rgba.len() >= (source_size.w as usize) * (source_size.h as usize) * 4,
                 "blit_rgba requires enough source pixels"
