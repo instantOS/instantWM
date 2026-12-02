@@ -1,4 +1,4 @@
-use crate::config::config_toml::MonitorConfig;
+use crate::config::config_toml::{load_config_file, save_config_file, MonitorConfig};
 use crate::contexts::WmCtx;
 use crate::ipc_types::{MonitorCommand, Response};
 use crate::monitor::focus_monitor;
@@ -214,6 +214,15 @@ fn set_monitor_config(ctx: &mut WmCtx<'_>, identifier: String, patch: MonitorCon
         .config
         .monitors
         .insert(resolved_id, candidate);
+
+    // Persist the change so resolution / refresh rate survive a restart.
+    if let Ok(mut user_config) = load_config_file() {
+        user_config.monitors.insert(resolved_id.clone(), candidate);
+        if let Err(error) = save_config_file(&user_config) {
+            log::warn!("failed to persist monitor config: {error}");
+        }
+    }
+
     ctx.core_mut().work.queue_monitor_config_apply();
     Response::ok()
 }

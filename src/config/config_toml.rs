@@ -912,6 +912,25 @@ pub fn load_config_file() -> Result<UserConfig, String> {
         .map_err(|error| format!("config parse error in {}: {error}", path.display()))
 }
 
+/// Persist the user configuration to `~/.config/instantwm/config.toml`.
+///
+/// Used to make runtime monitor changes (resolution, refresh rate, position,
+/// scale, …) survive a restart.
+pub fn save_config_file(config: &UserConfig) -> Result<(), String> {
+    let path = match dirs::config_dir() {
+        Some(dir) => dir.join("instantwm").join("config.toml"),
+        None => return Err("no config directory available".to_string()),
+    };
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create config directory: {e}"))?;
+    }
+    let body = toml::to_string_pretty(config)
+        .map_err(|e| format!("cannot serialize configuration: {e}"))?;
+    fs::write(&path, body).map_err(|e| format!("cannot write config file: {e}"))?;
+    Ok(())
+}
+
 fn resolve_theme_colors(mut config: toml::Value) -> Result<toml::Value, String> {
     let theme = match config.get("theme").cloned() {
         None => ColorTheme::default(),
