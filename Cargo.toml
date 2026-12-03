@@ -66,6 +66,15 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"], option
 [build-dependencies]
 instantos-ipc = { version = "0.1.0", git = "https://github.com/instantOS/instantOS-libs" }
 
+# wayland-backend 0.3.17 unwraps the client lookup when an event is sent to a
+# client that is already being torn down, aborting the compositor. Carry the
+# fix until a release includes it.
+[patch.crates-io]
+wayland-backend = { git = "https://github.com/paperbenni/wayland-rs", branch = "fix/dead-client-send-event" }
+# wayland-backend pulls its workspace wayland-sys; patching it keeps a single
+# `wayland_sys` type identity alongside the crates.io wayland-* crates.
+wayland-sys = { git = "https://github.com/paperbenni/wayland-rs", branch = "fix/dead-client-send-event" }
+
 [dev-dependencies]
 tempfile = "3"
 wayland-client = "0.31"
