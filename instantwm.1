@@ -43,147 +43,119 @@ The status bar displays output from the configured status command.
 See instantwmctl(1) for runtime control.
 .TP
 .B Button1
-click on a tag label to display all windows with that tag, click on the layout
-label toggles between tiled and floating layout.
+click on a tag label to display all windows with that tag; click on the layout
+label to open the layout menu.
 .TP
 .B Button3
 click on a tag label adds/removes all windows with that tag to/from the view.
 .TP
-.B Mod1\-Button1
+.B Super\-Button1
 click on a tag label applies that tag to the focused window.
 .TP
-.B Mod1\-Button3
+.B Super\-Button3
 click on a tag label adds/removes that tag to/from the focused window.
 .SS Keyboard commands
+The primary modifier is
+.B Super
+(the X11 Mod4 position). The running binding table is authoritative and can be
+listed with
+.BR instantwmctl " " keybinds .
+The most commonly used compiled defaults are:
 .TP
-.B Mod1\-Shift\-Return
-Start
-.BR st(1).
+.B Super\-Return
+Start a terminal.
 .TP
-.B Mod1\-p
-Spawn
-.BR instantmenu(1)
-for launching other programs.
+.B Super\-Space
+Open the application launcher.
 .TP
-.B Mod1\-,
-Focus previous screen, if any. The pointer follows onto that screen unless it is
-already on it.
+.B Super\-J / Super\-K / Super\-H / Super\-L
+Focus the window below, above, left or right. The arrow keys are equivalent.
 .TP
-.B Mod1\-.
-Focus next screen, if any. The pointer follows onto that screen unless it is
-already on it.
+.B Super\-Shift\-J / K / H / L
+Move the focused window in that direction; the arrow keys are equivalent.
 .TP
-.B Mod1\-Shift\-,
-Send focused window to previous screen, if any.
-.TP
-.B Mod1\-Shift\-.
-Send focused window to next screen, if any.
-.TP
-.B Mod1\-b
-Toggles bar on and off.
-.TP
-.B Super\-t
-Rewrites the manual tree as master-stack.
-.TP
-.B Super\-f
-Sets floating layout.
-.TP
-.B Super\-Control\-m
-Toggles maximized presentation. Every tiled window fills the work area and the
-focused tiled window is stacked on top. Toggling back restores the unchanged
-manual tree.
-.TP
-.B Super\-c
-Rewrites the tree as a grid.
-.TP
-.B Super\-Control\-c
-Open settings GUI (ins settings --gui).
-.TP
-.B Super\-Arrow
-Focuses a window across the first structural seam in that direction.
-.TP
-.B Super\-Shift\-Arrow
-Swaps the focused tiled window with its visual neighbour.
-.TP
+.B Super\-Alt\-H / J / K / L
+Resize the focused window in that direction;
 .B Super\-Control\-Arrow
-Resizes the focused tiled window's axis run while preserving peer ratios.
+is equivalent.
 .TP
-.B Super\-[+,-]
-Grows or shrinks the focused window along its most local split.
+.B Super\-Plus / Super\-Minus
+Grow or shrink the focused window along its most local split; add
+.B Control
+to increase or decrease the tiling gaps instead.
 .TP
-.B Super\-Control\-[+,-]
-Increases or decreases the tiling gaps. The gap between windows and the outer
-margin move together and clamp at zero, which disables gaps.
+.B Super\-Shift\-Space
+Toggle the focused window between tiled and floating state.
 .TP
-.B Super\-m
-Enters keyboard tree placement. Arrow keys or Vim h/j/k/l traverse semantic
-targets. Shift plus a direction swaps the armed window; Control plus a direction
-resizes it. Tab cycles, and Space or Enter applies. Escape or
-any unrelated key cancels. A thick hollow frame previews the final window
-rectangle.
+.B Super\-Shift\-Return
+Zoom the focused window into the master area.
 .TP
-.B Mod1\-space
-Toggles between current and previous layout.
+.B Super\-[1..9]
+View tag n.
+.B Super\-Shift\-[1..9]
+moves the focused window to that tag, and
+.B Super\-Control\-[1..9]
+toggles that tag in the current view.
 .TP
-.B Mod1\-Control\-,
-Cycles backwards in layout list.
+.B Super\-Tab
+Return to the previously viewed tags.
 .TP
-.B Mod1\-Control\-.
-Cycles forwards in layout list.
+.B Super\-E
+Toggle the overview.
+.B Super\-Escape
+leaves any non-default mode.
 .TP
-.B Mod1\-j
-Focus next window.
+.B Super\-M
+Enter keyboard tree placement. Arrow keys or Vim h/j/k/l move between
+targets; add
+.B Shift
+to swap the armed window or
+.B Control
+to resize it.
+.B Tab
+cycles targets,
+.B Space
+selects the centre, and
+.B Return
+applies.
+.B Escape
+or any unrelated key cancels.
 .TP
-.B Mod1\-k
-Focus previous window.
+.B Super\-W
+Toggle maximized presentation.
 .TP
-.B Mod1\-i
-Increase number of windows in master area.
+.B Super\-F
+Toggle the floating layout;
+.B Super\-C
+selects the grid layout.
 .TP
-.B Mod1\-d
-Decrease number of windows in master area.
+.B Super\-B
+Toggle the bar;
+.B Super\-Shift\-B
+toggles the bottom bar.
 .TP
-.B Mod1\-l
-Increase master area size.
+.B Super\-, / Super\-.
+Focus the previous or next monitor. Add
+.B Shift
+to send the focused window instead, or
+.B Alt
+to follow the window there.
 .TP
-.B Mod1\-h
-Decrease master area size.
+.B Super\-Control\-L
+Lock the screen.
 .TP
-.B Mod1\-o
-Select view of the window in focus. The list of tags to be displayed is matched to the window tag list.
+.B Super\-Q
+Close the focused window, or open the power menu when no window is focused.
 .TP
-.B Mod1\-Return
-Zooms/cycles focused window to/from master area (tiled layouts only).
-.TP
-.B Mod1\-Shift\-c
-Close focused window.
-.TP
-.B Mod1\-Shift\-space
-Toggle focused window between tiled and floating state.
-.TP
-.B Mod1\-Tab
-Toggles to the previously selected tags.
-.TP
-.B Mod1\-Shift\-[1..n]
-Apply nth tag to focused window.
-.TP
-.B Mod1\-Shift\-0
-Apply all tags to focused window.
-.TP
-.B Mod1\-Control\-Shift\-[1..n]
-Add/remove nth tag to/from focused window.
-.TP
-.B Mod1\-[1..n]
-View all windows with nth tag.
-.TP
-.B Mod1\-0
-View all windows with any tag.
-.TP
-.B Mod1\-Control\-[1..n]
-Add/remove all windows with nth tag to/from the view.
-.TP
-.B Mod1\-Shift\-q
+.B Super\-Control\-Shift\-Q
 Quit instantWM.
+.PP
+Desktop-scope bindings, active when no client is focused and in overview or
+named modes, include
+.BR Return " (terminal), " F " (browser), " E " (editor), " N " (file manager),"
+.BR Space " (launcher), " Tab " (window switcher), " H / L " (previous or next tag),"
+and
+.BR 1..9 " (view tag)."
 .SS Mouse commands
 .TP
 .B Super\-Button1
@@ -195,14 +167,24 @@ swaps one adjacent sibling or locally re-splits that container, while its
 centre remains a no-op. A thick hollow frame previews the tiled window's final
 position while dragging.
 .TP
-.B Mod1\-Button2
+.B Super\-Button2
 Toggles focused window between floating and tiled state.
 .TP
-.B Mod1\-Button3
+.B Super\-Button3
 Resize focused window while dragging. Tiled windows will be toggled to the floating state.
 .SH CUSTOMIZATION
-instantWM is customized by creating a custom config.h and (re)compiling the source
-code. This keeps it fast, secure and simple.
+instantWM is configured through a TOML file, normally
+.BR ~/.config/instantwm/config.toml .
+The file is optional. Run
+.B instantwm \-\-print\-config
+to print the full default configuration, and
+.B instantwmctl reload
+to apply edits to a running session. A configuration may be split across files
+with
+.B includes
+entries; see the generated template and the
+.B KEYBIND CONFIGURATION
+section below.
 .SH KEYBIND CONFIGURATION
 Bindings are declared in the config file as
 .BR [[keybinds]] ,
@@ -229,7 +211,7 @@ An entry with
 .B action = "none"
 removes the matching default binding instead of adding one.
 .PP
-The compiled desktop bindings can be removed wholesale by setting
+The compiled desktop-scope bindings can be removed wholesale by setting
 .B disable_default_desktop_keybinds = true
 at the top level of the config. Entries in
 .B [[desktop_keybinds]]
