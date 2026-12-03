@@ -70,11 +70,20 @@ pub fn handle_keysym(ctx: &mut WmCtx, keysym: Keysym, mod_mask: ModMask) -> bool
     }
 }
 
+/// Whether desktop-scope bindings apply for `mode` and `selected_client`.
+///
+/// Desktop bindings apply in the default mode when no client is selected, and
+/// in overview or named modes regardless of selection. A placement session is
+/// a separate scope with its own table, so it never enables them.
 pub(crate) fn desktop_bindings_enabled(
     selected_client: Option<WindowId>,
     mode: &ActiveWmMode,
 ) -> bool {
-    !matches!(mode, ActiveWmMode::Default) || selected_client.is_none()
+    match mode {
+        ActiveWmMode::Default => selected_client.is_none(),
+        ActiveWmMode::Overview | ActiveWmMode::Named(_) => true,
+        ActiveWmMode::PlacementSession(_) => false,
+    }
 }
 
 /// Binding tables consulted for `mode`, in priority order, and whether the
@@ -452,6 +461,8 @@ mod tests {
             &ActiveWmMode::Default
         ));
         assert!(desktop_bindings_enabled(None, &ActiveWmMode::Default));
+        // Placement is a separate scope; its own table supplies every chord.
+        assert!(!desktop_bindings_enabled(None, &placement_session_mode()));
     }
 
     #[test]

@@ -6,7 +6,8 @@
 //! | Module            | What lives there                                        |
 //! |-------------------|---------------------------------------------------------|
 //! | [`appearance`]    | Color palette and per-scheme color tables                |
-//! | [`keybindings`]   | Normal-mode key bindings (`default_keybinds`, `get_desktop_keybinds`) |
+//! | [`keybindings`]   | Compiled global, desktop-scope and placement bindings    |
+//! | [`keybind_config`] | TOML `[[keybinds]]` parsing and merging                 |
 //! | [`buttons`]       | Mouse button bindings (`get_buttons`)                   |
 //! | [`rules`]         | Window rules (`get_rules`)                              |
 //! | [`keysyms`]       | X11 keysym constants (re-exported via `use keysyms::*`) |
@@ -31,7 +32,6 @@ pub mod keysyms;
 pub mod rules;
 pub mod runtime;
 
-use crate::types::KeybindOrigin;
 // ---------------------------------------------------------------------------
 // Module-level constants
 // ---------------------------------------------------------------------------
@@ -126,7 +126,7 @@ fn merge_configured_keybinds(
     context: &str,
     errors: &mut Vec<String>,
 ) -> Vec<Key> {
-    match keybind_config::merge_keybinds(defaults, specs, KeybindOrigin::User, context) {
+    match keybind_config::merge_keybinds(defaults, specs, context) {
         Ok(keys) => keys,
         Err(error) => {
             errors.push(error);
@@ -337,6 +337,7 @@ pub fn resolve_config(
 mod resolution_tests {
     use super::*;
     use crate::core_state::SystrayConfig;
+    use crate::types::KeybindOrigin;
     use crate::wm::WaylandWm as Wm;
 
     #[test]
@@ -538,12 +539,15 @@ mod resolution_tests {
         use crate::config::keybind_config::{ActionSpec, KeybindSpec};
         use crate::config::keybindings::MODKEY;
         use crate::config::keysyms::XK_RETURN;
+        use crate::types::ModMask;
 
         let mut user = config_toml::UserConfig::default();
         user.disable_default_desktop_keybinds = true;
+        // Re-add a chord that is a compiled desktop default, which is the
+        // advertised use for this option.
         user.desktop_keybinds.push(KeybindSpec {
-            modifiers: vec!["super".to_string()],
-            key: "return".to_string(),
+            modifiers: Vec::new(),
+            key: "Return".to_string(),
             action: ActionSpec::Named("terminal".to_string()),
         });
 
@@ -551,7 +555,7 @@ mod resolution_tests {
 
         assert_eq!(effective.bindings.desktop_keybinds.len(), 1);
         let key = &effective.bindings.desktop_keybinds[0];
-        assert_eq!(key.mod_mask, MODKEY);
+        assert_eq!(key.mod_mask, ModMask::NONE);
         assert_eq!(key.keysym, XK_RETURN);
         assert_eq!(key.origin, KeybindOrigin::User);
         assert!(matches!(
@@ -559,7 +563,13 @@ mod resolution_tests {
             KeyAction::Named(NamedAction::Terminal)
         ));
         // Ordinary keybinds are a separate table and keep their defaults.
-        assert!(!effective.bindings.keys.is_empty());
+        assert!(
+            effective
+                .bindings
+                .keys
+                .iter()
+                .any(|key| { key.mod_mask == MODKEY && key.keysym == XK_RETURN })
+        );
     }
 
     #[test]

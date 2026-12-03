@@ -96,12 +96,15 @@ pub struct UserConfig {
     pub theme: ColorTheme,
     pub fonts: FontConfig,
     pub colors: ColorConfig,
-    /// User-defined keybinds (override/extend defaults).
+    /// User-defined global keybinds (override/extend defaults).
     pub keybinds: Vec<KeybindSpec>,
-    /// User-defined desktop keybinds (override/extend defaults).
+    /// User-defined desktop-scope keybinds (override/extend defaults).
+    ///
+    /// Desktop-scope bindings are active when no client is focused and in
+    /// overview or named modes; the placement session uses only its own table.
     pub desktop_keybinds: Vec<KeybindSpec>,
-    /// Remove the compiled default desktop keybinds, keeping only entries from
-    /// `[[desktop_keybinds]]`.
+    /// Remove the compiled default desktop-scope keybinds, keeping only
+    /// entries from `[[desktop_keybinds]]`.
     ///
     /// This opts out of the whole built-in desktop binding set without having
     /// to unbind each chord individually. Ordinary `[[keybinds]]` and mode
@@ -975,6 +978,10 @@ pub fn generate_commented_config() -> String {
     out.push_str("# Uncomment and modify any section below to override defaults.\n");
     out.push_str("#\n");
     out.push_str("# Config changes are applied on reload (instantwmctl reload).\n");
+    out.push_str(
+        "# Set `disable_default_desktop_keybinds = true` to drop the compiled desktop bindings\n\
+         # while keeping your own `[[desktop_keybinds]]` entries.\n",
+    );
     out.push_str("#\n");
     out.push_str(
         "# A config can be split across files. Each `includes` entry names a file to inline as if it\n\
@@ -1143,7 +1150,7 @@ fn merge_toml_values(base: &mut toml::Value, over: toml::Value) {
 }
 
 #[cfg(test)]
-mod theme_tests {
+mod schema_tests {
     use super::*;
 
     fn parse(source: &str) -> UserConfig {
@@ -1683,6 +1690,19 @@ mod theme_tests {
             let value = toml::Value::String(theme.name());
             assert_eq!(value.try_into::<ColorTheme>().unwrap(), *theme);
         }
+    }
+
+    #[test]
+    fn commented_config_documents_disabling_default_desktop_bindings() {
+        let template = generate_commented_config();
+        assert!(
+            template.contains("disable_default_desktop_keybinds = true"),
+            "{template}"
+        );
+        assert!(
+            template.contains("keeping your own `[[desktop_keybinds]]` entries"),
+            "{template}"
+        );
     }
 
     #[test]

@@ -582,6 +582,8 @@ pub struct KeybindInfo {
     pub modifiers: String,
     pub key: String,
     pub action: String,
+    /// `None` for global bindings, `"desktop"` for desktop-scope bindings, or
+    /// the mode name for mode-local bindings.
     pub mode: Option<String>,
     pub origin: crate::types::KeybindOrigin,
 }

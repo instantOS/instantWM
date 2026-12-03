@@ -1,4 +1,6 @@
-//! Keyboard bindings: normal keys (`default_keybinds`) and desktop (no client focused) keys (`get_desktop_keybinds`).
+//! Compiled key binding tables: global bindings (`default_keybinds`),
+//! desktop-scope bindings (`get_desktop_keybinds`), and the built-in tree
+//! placement mode (`get_tree_placement_keybinds`).
 
 use crate::actions::{KeyAction, NamedAction};
 use crate::backend::BackendKind;
@@ -190,6 +192,13 @@ pub fn default_keybinds(backend: BackendKind) -> Vec<Key> {
     keys
 }
 
+/// The compiled desktop-scope binding table.
+///
+/// Desktop bindings run when no client is focused and in overview or named
+/// modes; the placement session uses only its own table. They are for
+/// workspace navigation and launching applications without a focused client.
+/// `disable_default_desktop_keybinds` removes this table before
+/// `[[desktop_keybinds]]` entries are merged.
 pub fn get_desktop_keybinds() -> Vec<Key> {
     vec![
         key!(ModMask::NONE, XK_RETURN => KeyAction::named(NamedAction::Terminal)),

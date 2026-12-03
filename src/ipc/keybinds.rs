@@ -6,9 +6,9 @@ use crate::config::keysyms::XK_ESCAPE;
 
 const RESET_MODE_ACTION: &str = "reset_mode";
 
-/// List every active keybinding: global, desktop (no client focused), and
-/// per-mode. Bindings are rendered readably and each entry is tagged with its
-/// origin (compiled default vs. user config).
+/// List every active keybinding: global, desktop-scope (workspace bindings),
+/// and per-mode. Bindings are rendered readably and each entry is tagged with
+/// its origin (compiled default vs. user config).
 pub fn list_keybinds(bindings: &crate::core_state::BindingConfig) -> Response {
     Response::KeybindList(keybind_entries(bindings))
 }
@@ -21,7 +21,10 @@ fn keybind_entries(bindings: &crate::core_state::BindingConfig) -> Vec<KeybindIn
         entries.push(to_entry(key, None));
     }
 
-    // Desktop bindings (active only when no client is focused).
+    // Desktop-scope bindings: active when no client is focused and in overview
+    // or named modes; the placement session uses only its own table. The
+    // `desktop` label below names this scope; it is distinct from the built-in
+    // `[modes.desktop]` mode.
     for key in &bindings.desktop_keybinds {
         entries.push(to_entry(key, Some("desktop")));
     }

@@ -4,6 +4,11 @@
 //! file and merges them with the compiled defaults. TOML entries override
 //! defaults where `(mod_mask, keysym)` matches; unmatched entries are appended.
 //!
+//! `[[keybinds]]` are global: they apply in the default mode and in named
+//! modes. `[[desktop_keybinds]]` are workspace bindings active when no client
+//! is focused and in overview or named modes. The placement session uses only
+//! its own table.
+//!
 //! ```toml
 //! [[keybinds]]
 //! modifiers = ["super"]
@@ -33,23 +38,15 @@ use crate::types::{Key, KeybindOrigin, Keysym, ModMask};
 
 /// A single keybind entry from the TOML config.
 ///
-/// `modifiers` and `key` are deliberately kept as `String` rather than parsed
-/// types, and "too broad" cuts two ways here, so both readings are worth
-/// stating:
+/// `modifiers` and `key` are kept as `String` because the config surface needs
+/// to accept any XKB keysym name, including names instantWM has no constant
+/// for. `parse_modifiers` and [`Keysym::from_name`] convert both fields to
+/// checked types before anything else sees them, so no unvalidated string
+/// escapes this struct.
 ///
-/// - As a *type*, `String` is right. These are the config surface, and the
-///   unvalidated value is confined to this struct. `parse_modifiers` and
-///   [`Keysym::from_name`] convert both fields to checked types before anything
-///   else in the codebase sees them, so no unvalidated string escapes.
-/// - As a *name set*, breadth is the requirement, not the problem. `key` must
-///   accept any XKB keysym name, including the thousands instantWM has no
-///   constant for. What was genuinely too broad was the number of *accepted
-///   spellings per key*: `enter`, `esc`, `pageup` and `pagedown` each meant two
-///   things, so a config could be written in a spelling the tooling never
-///   printed. Those aliases are gone, and `Modifier` is a closed enum with one
-///   canonical name per bit. Every name the config accepts is a name it also
-///   prints, so a binding can be read out of `instantwmctl keybinds` and pasted
-///   straight back in.
+/// The accepted vocabulary is deliberately closed: each modifier and key has
+/// one canonical spelling. That is what lets a binding be read out of
+/// `instantwmctl keybinds` and pasted straight back into a config.
 #[derive(Debug, Deserialize, Clone, Serialize)]
 pub struct KeybindSpec {
     #[serde(default)]
@@ -167,16 +164,16 @@ fn compile_keybind(spec: &KeybindSpec) -> Result<((ModMask, Keysym), Option<KeyA
     Ok((combo, Some(compile_action(&spec.action)?)))
 }
 
-/// Overlay `specs` on `defaults`.
+/// Overlay user `specs` on `defaults`.
 ///
-/// Invalid entries are collected, not skipped: the merge fails with one
-/// diagnostic per invalid entry. `context` names the table the entries came
-/// from (for example `modes.resize.keybinds`) so a diagnostic points at the
-/// exact entry instead of only naming the key.
+/// Entries from `specs` are tagged [`KeybindOrigin::User`]; defaults keep the
+/// origin they were built with. Invalid entries are collected, not skipped:
+/// the merge fails with one diagnostic per invalid entry. `context` names the
+/// table the entries came from (for example `modes.resize.keybinds`) so a
+/// diagnostic points at the exact entry instead of only naming the key.
 pub fn merge_keybinds(
     defaults: Vec<Key>,
     specs: &[KeybindSpec],
-    origin: KeybindOrigin,
     context: &str,
 ) -> Result<Vec<Key>, String> {
     let mut keys: Vec<Option<Key>> = defaults.into_iter().map(Some).collect();
@@ -202,7 +199,7 @@ pub fn merge_keybinds(
             mod_mask,
             keysym,
             action,
-            origin,
+            origin: KeybindOrigin::User,
         });
         match (index.get(&(mod_mask, keysym)), slot) {
             (Some(&idx), slot) => keys[idx] = slot,
@@ -248,8 +245,7 @@ mod tests {
 
     /// Merge a valid test config.
     fn merge(defaults: Vec<Key>, specs: &[KeybindSpec]) -> Vec<Key> {
-        merge_keybinds(defaults, specs, KeybindOrigin::User, "keybinds")
-            .expect("valid keybind config")
+        merge_keybinds(defaults, specs, "keybinds").expect("valid keybind config")
     }
 
     #[test]
@@ -339,13 +335,8 @@ mod tests {
             parse_keybind("[keybind]\nkey = \"nokey\"\naction = \"zoom\""),
             parse_keybind("[keybind]\nkey = \"p\"\nmodifiers = [\"hyper\"]\naction = \"zoom\""),
         ];
-        let error = merge_keybinds(
-            vec![default_key(XK_P)],
-            &specs,
-            KeybindOrigin::User,
-            "modes.resize.keybinds",
-        )
-        .unwrap_err();
+        let error =
+            merge_keybinds(vec![default_key(XK_P)], &specs, "modes.resize.keybinds").unwrap_err();
         let diagnostics: Vec<_> = error.lines().collect();
         assert_eq!(diagnostics.len(), specs.len());
         assert!(
@@ -404,7 +395,7 @@ mod tests {
                 "[keybind]\nmodifiers = []\nkey = \"f\"\naction = {action}"
             ));
             assert!(
-                merge_keybinds(Vec::new(), &[spec], KeybindOrigin::User, "keybinds").is_err(),
+                merge_keybinds(Vec::new(), &[spec], "keybinds").is_err(),
                 "{action}"
             );
         }
@@ -538,7 +529,6 @@ mod tests {
                 &[parse_keybind(&format!(
                     "[keybind]\nmodifiers = [\"{alias}\"]\nkey = \"p\"\naction = \"zoom\""
                 ))],
-                KeybindOrigin::User,
                 "keybinds",
             )
             .unwrap_err();
