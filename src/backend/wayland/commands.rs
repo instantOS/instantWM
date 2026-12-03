@@ -259,6 +259,12 @@ pub enum WmCommand {
     RequestSpaceSync,
     /// Request a bar redraw.
     RequestBarRedraw,
+    /// Clear seat focus if the window still holds it.
+    ///
+    /// Deferred out of protocol destructors: when a client disconnects, its
+    /// resources are torn down while the client is already detached, and
+    /// sending `wl_keyboard.leave` from `destroyed` would target a dead client.
+    ClearSeatFocusIfFocused(WindowId),
     /// Request to restore focus (e.g. after an overlay closed).
     RestoreFocus,
     /// Re-read layer-shell exclusive zones for every output and refresh each

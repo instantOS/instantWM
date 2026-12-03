@@ -182,6 +182,9 @@ pub(crate) fn drain_command_queue(state: &mut WaylandState) {
             WmCommand::RequestBarRedraw => {
                 state.wm.core.bar.invalidate_content();
             }
+            WmCommand::ClearSeatFocusIfFocused(win) => {
+                state.clear_seat_focus_if_focused(win);
+            }
             WmCommand::RestoreFocus => {
                 handle_focus_window(&mut state.ctx(), None);
             }

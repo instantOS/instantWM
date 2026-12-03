@@ -237,7 +237,13 @@ impl WaylandState {
         }
         self.clear_window_presentation_state(window);
         self.clear_window_protocol_state(window);
-        self.clear_seat_focus_if_focused(window);
+        // `remove_window_tracking` runs from resource destructors during client
+        // teardown. Send the keyboard leave only after protocol dispatch has
+        // finished; at that point a dead client's resources are gone and the
+        // event is discarded instead of targeting a detached client.
+        self.native.push_command(
+            crate::backend::wayland::commands::WmCommand::ClearSeatFocusIfFocused(window),
+        );
         self.native.close_foreign_toplevel(window);
         self.native
             .push_command(crate::backend::wayland::commands::WmCommand::RequestSpaceSync);
