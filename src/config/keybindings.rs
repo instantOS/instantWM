@@ -200,8 +200,13 @@ pub fn get_desktop_keybinds() -> Vec<Key> {
         key!(ModMask::NONE, XK_Y => KeyAction::spawn(menu::LAUNCH)),
         key!(ModMask::NONE, XK_F => KeyAction::spawn(defaults::BROWSER)),
         key!(ModMask::NONE, XK_TAB => KeyAction::spawn(ROFI_WINDOW_SWITCH)),
+        // Volume keys work without a focused client. On layouts where '+' or
+        // '-' is typed with Shift, the keysym is unchanged while Shift is
+        // held, so both the unshifted and shifted spellings need a binding.
         key!(ModMask::NONE, XK_PLUS => KeyAction::spawn(media::UP_VOL)),
+        key!(SHIFT, XK_PLUS => KeyAction::spawn(media::UP_VOL)),
         key!(ModMask::NONE, XK_MINUS => KeyAction::spawn(media::DOWN_VOL)),
+        key!(SHIFT, XK_MINUS => KeyAction::spawn(media::DOWN_VOL)),
         key!(ModMask::NONE, XK_H => KeyAction::named(NamedAction::ScrollLeft)),
         key!(ModMask::NONE, XK_L => KeyAction::named(NamedAction::ScrollRight)),
         key!(ModMask::NONE, XK_LEFT => KeyAction::named(NamedAction::ScrollLeft)),
@@ -453,6 +458,28 @@ mod tests {
         assert!(
             matches!(action, KeyAction::Named(NamedAction::Spawn(args)) if args == ["ins", "launch"])
         );
+    }
+
+    #[test]
+    fn desktop_volume_keys_cover_shifted_spellings() {
+        for (keysym, expected) in [
+            (XK_PLUS, ["ins", "assist", "volume", "+"]),
+            (XK_MINUS, ["ins", "assist", "volume", "-"]),
+        ] {
+            for modifiers in [ModMask::NONE, SHIFT] {
+                let action = get_desktop_keybinds()
+                    .into_iter()
+                    .find(|key| key.mod_mask == modifiers && key.keysym == keysym)
+                    .map(|key| key.action);
+                assert!(
+                    matches!(
+                        action,
+                        Some(KeyAction::Named(NamedAction::Spawn(args))) if args == expected
+                    ),
+                    "missing desktop volume binding for {keysym:?} with {modifiers:?}"
+                );
+            }
+        }
     }
 
     #[test]
