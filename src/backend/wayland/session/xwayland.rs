@@ -11,7 +11,7 @@ use smithay::{
         wayland_server::Client,
     },
     wayland::selection::{SelectionTarget, current_selection_mime_types},
-    xwayland::{X11Wm, XWayland, XWaylandDisplay, XWaylandEvent},
+    xwayland::{X11Wm, XWaylandDisplay, XWaylandEvent},
 };
 use std::{
     process::Stdio,
@@ -132,9 +132,8 @@ fn start(state: &mut WaylandState) {
     } else {
         Vec::new()
     };
-    let result = XWayland::spawn_with_inherited_env_on_display(
+    let result = display.spawn_with_inherited_env(
         &state.native.display_handle,
-        display,
         envs,
         ["-terminate", IDLE_SECONDS],
         Stdio::null(),

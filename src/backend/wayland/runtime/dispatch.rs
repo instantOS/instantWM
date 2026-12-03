@@ -349,7 +349,7 @@ fn handle_xwayland_decorations(
         .client_mut(win)
         .expect("owner was resolved from client membership");
     let previous_width = client.border_width;
-    if !apply_xwayland_decoration_preference(client, width, decorated) {
+    if !client.apply_decoration_preference(width, decorated) {
         return;
     }
     let rect = client.geo;
@@ -358,29 +358,6 @@ fn handle_xwayland_decorations(
     if border_changed {
         state.native.resize_window(&state.wm.core.state, win, rect);
     }
-}
-
-fn apply_xwayland_decoration_preference(
-    client: &mut crate::types::Client,
-    default_width: i32,
-    decorated: bool,
-) -> bool {
-    let width = if decorated && !client.is_borderless {
-        default_width
-    } else {
-        0
-    };
-    let previous_width = client.old_border_width;
-    if previous_width == width {
-        return false;
-    }
-    client.old_border_width = width;
-    // Layout and fullscreen can independently suppress the active border.
-    if width == 0 || (client.border_width == previous_width && !client.mode().is_true_fullscreen())
-    {
-        client.border_width = width;
-    }
-    true
 }
 
 fn handle_committed_size_observation(
@@ -517,6 +494,9 @@ fn handle_map_window(
     let Some(element) = wl_state.native.find_window(win).cloned() else {
         return;
     };
+    let client_side_decorations = element.wl_surface().is_some_and(|surface| {
+        crate::backend::wayland::compositor::client_side_decorations(&surface)
+    });
     let launch_context = take_wayland_launch_context(
         state,
         Some(&element),
@@ -534,6 +514,10 @@ fn handle_map_window(
     ) else {
         return;
     };
+    if client_side_decorations {
+        client.client_side_decorations = true;
+        client.apply_decoration_preference(state.config.window.border_width_px, false);
+    }
 
     client.is_modal = is_modal;
     if !state.model.add_client(monitor_id, client) {
@@ -550,11 +534,7 @@ fn handle_map_window(
             .and_then(crate::backend::x11::policy::motif_decoration_preference)
         && let Some(client) = state.model.client_mut(win)
     {
-        apply_xwayland_decoration_preference(
-            client,
-            state.config.window.border_width_px,
-            decorated,
-        );
+        client.apply_decoration_preference(state.config.window.border_width_px, decorated);
     }
 
     apply_wayland_surface_policy(state, &mut wl_state.native, Some(&element), win, parent);
