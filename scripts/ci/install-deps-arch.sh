@@ -33,6 +33,7 @@ pacman -S --noconfirm --needed \
   libxinerama \
   libxcb \
   libxkbcommon \
+  libxkbcommon-x11 \
   libxcursor \
   libxdamage \
   libxfixes \
