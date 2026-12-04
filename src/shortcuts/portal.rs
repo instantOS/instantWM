@@ -617,7 +617,9 @@ pub(super) fn serve(
         zbus::blocking::connection::Builder::session()?
     };
     let connection = builder
-        // Refuse to steal a host compositor's portal name in nested sessions.
+        // Keep the first backend registered when another compositor starts.
+        .allow_name_replacements(false)
+        .replace_existing_names(false)
         .name(NAME)?
         .serve_at(
             PATH,
