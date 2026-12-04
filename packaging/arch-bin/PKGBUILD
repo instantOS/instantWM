@@ -17,6 +17,7 @@ depends=(
     'libx11'
     'libxcb'
     'libxkbcommon'
+    'libxkbcommon-x11'
     'libxcursor'
     'libxinerama'
     'libxrandr'

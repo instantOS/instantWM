@@ -17,6 +17,7 @@ pkgbase = instantwm
 	depends = libx11
 	depends = libxcb
 	depends = libxkbcommon
+	depends = libxkbcommon-x11
 	depends = libxcursor
 	depends = libxinerama
 	depends = libxrandr

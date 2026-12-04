@@ -13,6 +13,7 @@ Smithay flush fix; the currently pinned upstream revision can fail that check.
 """
 
 import argparse
+from contextlib import suppress
 import ctypes as C
 import json
 import os
@@ -418,11 +419,13 @@ def run(check_idle_cursor_updates=False, host_x11=False, hostile_case=None,
                     os.kill(pid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
-            os.killpg(wm.pid, signal.SIGTERM)
+            with suppress(ProcessLookupError):
+                os.killpg(wm.pid, signal.SIGTERM)
             try:
                 wm.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                os.killpg(wm.pid, signal.SIGKILL)
+                with suppress(ProcessLookupError):
+                    os.killpg(wm.pid, signal.SIGKILL)
                 wm.wait()
             log.close()
 
