@@ -7,6 +7,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0](https://github.com/instantOS/instantWM/compare/v0.9.0...v0.10.0) - 2026-12-04
+
+### Added
+
+- indicate draw-window zone with a crosshair cursor
+- make fake fullscreen an armed per-window policy
+- add window properties chooser
+- open window properties from bar titles
+- report startup and reload errors in status
+- assign scratchpad roles from window rules
+
+### Changed
+
+- clarify placement terminology
+- rename interaction drag state to pointer
+- distinguish bar cells from visible tags
+- drop unused return values
+- return only geometry from floating promotion
+- centralize instantMENU sessions
+- migrate the layout chooser to the shared manager
+- share instantMENU command and row handling
+- batch grabs and lifecycle layout
+- keep border buffers stable across frames
+- drop unused tree insertion wrapper
+- cache tray icon XRender pictures across repaints
+- remove vestigial RuleFloat::Scratchpad
+- make binding scopes explicit
+
+### Fixed
+
+- keep the active layout across config reload
+- use FFI-safe point type for XFillPolygon
+- build installable packages on supported releases
+- reserve insertion solves for feasible splits
+- preserve restore geometry and pointer coordinates
+- match mirror modes against rotated outputs
+- refresh persisted client placement on topology changes
+- resolve surface ownership by root traversal
+- adapt portal menu line height to list length
+- share one font system across bar rasterizers
+- preserve fullscreen geometry and menu state
+- preserve grab and stacking behavior with caching
+- keep border and close outline identities distinct
+- defer seat focus clear out of resource destructors
+- bind shifted desktop volume keys
+
+### Other
+
+- Merge branch 'main' into dev
+- Merge branch 'dev' of ufr:~/stuff/instantWM into dev
+- remove stale C/C++ editor configuration
+- detect server-side client disconnects
+- prettier shortcut portal menu
+- bump stuff
+- fmt
+- add ability to disable default desktop binds
+- Merge branch 'dev' of https://github.com/instantOS/instantWM into dev
+- pin wayland-backend to dead-client fix
+- describe the Super modifier and TOML configuration
+- update stuff
+
 ## [0.9.0](https://github.com/instantOS/instantWM/compare/v0.8.2...v0.9.0) - 2026-11-26
 
 ### Added
