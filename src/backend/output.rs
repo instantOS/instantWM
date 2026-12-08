@@ -463,6 +463,8 @@ pub struct OutputTransactionRequest {
     pub kind: OutputTransactionKind,
     pub transaction: OutputTransaction,
     pub origin: OutputTransactionOrigin,
+    /// Heads carried over from compositor intent by a client request.
+    pub preserved_heads: HashSet<OutputId>,
 }
 
 pub type OutputTransactionQueue = RequestQueue<
@@ -480,11 +482,13 @@ impl OutputTransactionQueue {
         &mut self,
         kind: OutputTransactionKind,
         transaction: OutputTransaction,
+        preserved_heads: HashSet<OutputId>,
     ) -> RequestId {
         self.submit(OutputTransactionRequest {
             kind,
             transaction,
             origin: OutputTransactionOrigin::Client,
+            preserved_heads,
         })
     }
 
@@ -502,11 +506,13 @@ impl OutputTransactionQueue {
             kind: OutputTransactionKind::Apply,
             transaction,
             origin: OutputTransactionOrigin::CompositorPolicy,
+            preserved_heads: HashSet::new(),
         })
     }
 
     pub fn latest_pending_apply(&self) -> Option<&OutputTransaction> {
         self.latest_pending_apply_matching(|_| true)
+            .map(|pending| &pending.transaction)
     }
 
     /// Find the newest apply whose intent a policy producer can safely reuse.
@@ -514,12 +520,12 @@ impl OutputTransactionQueue {
     pub fn latest_pending_apply_matching(
         &self,
         accept: impl Fn(&OutputTransactionRequest) -> bool,
-    ) -> Option<&OutputTransaction> {
+    ) -> Option<&OutputTransactionRequest> {
         self.pending
             .iter()
             .rev()
             .find(|(_, pending)| pending.kind == OutputTransactionKind::Apply && accept(pending))
-            .map(|(_, pending)| &pending.transaction)
+            .map(|(_, pending)| pending)
     }
 }
 
@@ -660,7 +666,7 @@ mod tests {
         let mut service = OutputTransactionQueue::default();
         let policy_id = service.submit_coalescing_apply(transaction());
         assert_eq!(service.submit_coalescing_apply(transaction()), policy_id);
-        service.submit_client(OutputTransactionKind::Apply, transaction());
+        service.submit_client(OutputTransactionKind::Apply, transaction(), HashSet::new());
 
         let (_, policy) = service.take_next_pending().unwrap();
         assert_eq!(policy.origin, OutputTransactionOrigin::CompositorPolicy);

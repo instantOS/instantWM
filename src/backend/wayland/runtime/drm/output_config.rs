@@ -365,16 +365,18 @@ impl super::session::DrmOutputRuntime {
                         .set_preferred(smithay::output::Mode::from(preferred));
                 }
                 let name = entry.output.name();
-                let position_source = if pending.origin == OutputTransactionOrigin::CompositorPolicy
-                {
-                    state.output_position_source(&name)
-                } else {
-                    OutputPositionSource::ClientManaged
-                };
-                state
-                    .runtime
-                    .output_position_sources
-                    .insert(name, position_source);
+                if !pending.preserved_heads.contains(&config.id) {
+                    let position_source =
+                        if pending.origin == OutputTransactionOrigin::CompositorPolicy {
+                            state.output_position_source(&name)
+                        } else {
+                            OutputPositionSource::ClientManaged
+                        };
+                    state
+                        .runtime
+                        .output_position_sources
+                        .insert(name, position_source);
+                }
                 if !config.enabled {
                     if let Some(power_id) = entry.pending_power_on.take() {
                         state.runtime.output_power.complete(

@@ -801,13 +801,10 @@ impl OutputManagementHandler for WaylandState {
     ) {
         let id = self
             .native
-            .runtime
-            .output_transactions
-            .submit_client(kind, transaction);
+            .queue_client_output_transaction(kind, transaction);
         self.native
             .output_management_state
             .track_transaction(id, configuration);
-        self.native.request_render();
     }
 }
 
