@@ -33,7 +33,7 @@ pub(crate) struct XWaylandSession {
 }
 
 struct Server {
-    pid: u32,
+    display_number: u32,
     source: RegistrationToken,
     watchdog: RegistrationToken,
     client: Client,
@@ -148,8 +148,8 @@ fn start(state: &mut WaylandState) {
             return;
         }
     };
-    let pid = server.pid().expect("new Xwayland process");
-    log::info!("starting Xwayland process {pid}");
+    let display_number = server.display_number();
+    log::info!("starting Xwayland on display :{display_number}");
     let wm_client = client.clone();
     let wm_handle = handle.clone();
     let source = match handle.insert_source(server, move |event, _, state| match event {
@@ -256,7 +256,7 @@ fn start(state: &mut WaylandState) {
         }
     };
     state.native.xwayland_session.as_mut().unwrap().server = Some(Server {
-        pid,
+        display_number,
         source,
         watchdog,
         client,
@@ -282,7 +282,7 @@ fn stop(state: &mut WaylandState, generation: u64, failed: bool) {
             .as_ref()
             .is_none_or(|s| !s.ready || s.started.elapsed() < STARTUP_TIMEOUT);
     if let Some(server) = session.server.take() {
-        log::info!("releasing Xwayland process {}", server.pid);
+        log::info!("releasing Xwayland on display :{}", server.display_number);
         handle.remove(server.watchdog);
         // Drop the Xwayland source, disconnecting the Wayland client. The session
         // retains the listening sockets and display lock for the next instance.
