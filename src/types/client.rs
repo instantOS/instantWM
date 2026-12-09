@@ -72,6 +72,10 @@ pub struct Client {
     pub is_sticky: bool,
     /// Whether a rule pinned this window to be managed without a WM border.
     pub is_borderless: bool,
+    /// Whether the toplevel negotiated client-side decorations via
+    /// `xdg-decoration`. Unlike [`is_borderless`](Self::is_borderless), this is
+    /// protocol state rather than a user rule.
+    pub client_side_decorations: bool,
     /// Whether the window is minimized/hidden.
     pub is_hidden: bool,
     /// Keep above ordinary windows without changing input ownership.
@@ -137,6 +141,33 @@ impl Client {
     #[inline]
     pub fn is_visible(&self, selected_tags: TagMask) -> bool {
         self.is_on_selected_tags(selected_tags) && !self.is_hidden
+    }
+
+    /// Apply whether the compositor should draw this client's decorations.
+    ///
+    /// Updates the preferred and active border widths, returning whether the
+    /// decoration state changed. Layout and fullscreen may still suppress the
+    /// active border independently.
+    pub(crate) fn apply_decoration_preference(
+        &mut self,
+        default_width: i32,
+        decorated: bool,
+    ) -> bool {
+        let width = if decorated && !self.is_borderless && !self.client_side_decorations {
+            default_width
+        } else {
+            0
+        };
+        let previous_width = self.old_border_width;
+        if previous_width == width {
+            return false;
+        }
+        self.old_border_width = width;
+        if width == 0 || (self.border_width == previous_width && !self.mode().is_true_fullscreen())
+        {
+            self.border_width = width;
+        }
+        true
     }
 
     /// Check if the client should keep a title entry in the bar.
@@ -344,5 +375,30 @@ mod tests {
         assert!(client.is_scratchpad());
         assert!(!client.is_minimized());
         assert!(!client.shows_in_bar(TagMask::single(1).unwrap()));
+    }
+
+    #[test]
+    fn decoration_preference_distinguishes_csd_from_borderless() {
+        let mut client = Client::default();
+
+        assert!(client.apply_decoration_preference(4, true));
+        assert_eq!((client.old_border_width, client.border_width), (4, 4));
+        assert!(!client.apply_decoration_preference(4, true));
+
+        client.client_side_decorations = true;
+        assert!(client.apply_decoration_preference(4, true));
+        assert_eq!((client.old_border_width, client.border_width), (0, 0));
+
+        client.client_side_decorations = false;
+        assert!(client.apply_decoration_preference(4, true));
+        assert_eq!((client.old_border_width, client.border_width), (4, 4));
+
+        client.is_borderless = true;
+        assert!(client.apply_decoration_preference(4, true));
+        assert_eq!((client.old_border_width, client.border_width), (0, 0));
+
+        // A borderless rule cannot be overridden by a server-side request.
+        assert!(!client.apply_decoration_preference(4, true));
+        assert_eq!((client.old_border_width, client.border_width), (0, 0));
     }
 }

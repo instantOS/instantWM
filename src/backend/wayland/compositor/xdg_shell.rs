@@ -1,6 +1,8 @@
 use crate::backend::wayland::compositor::WaylandNativeState;
 use std::os::unix::io::OwnedFd;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State as ToplevelState;
 use smithay::{
     desktop::{
@@ -13,7 +15,10 @@ use smithay::{
         pointer::Focus,
         tablet::TabletSeatHandler,
     },
-    reexports::wayland_server::{Resource, protocol::wl_seat},
+    reexports::wayland_server::{
+        Resource,
+        protocol::{wl_seat, wl_surface::WlSurface},
+    },
     wayland::{
         compositor,
         seat::WaylandFocus,
@@ -43,6 +48,30 @@ use smithay::{
 };
 
 use super::{focus::KeyboardFocusTarget, state::WaylandState};
+
+/// Per-toplevel xdg-decoration state, retained across the deferred window
+/// creation between an initial commit and the first buffer.
+#[derive(Debug, Default)]
+struct ClientSideDecorations(AtomicBool);
+
+fn set_client_side_decorations(toplevel: &ToplevelSurface, client_side: bool) {
+    compositor::with_states(toplevel.wl_surface(), |states| {
+        states
+            .data_map
+            .get_or_insert_threadsafe(ClientSideDecorations::default)
+            .0
+            .store(client_side, Ordering::Release);
+    });
+}
+
+pub(crate) fn client_side_decorations(surface: &WlSurface) -> bool {
+    compositor::with_states(surface, |states| {
+        states
+            .data_map
+            .get::<ClientSideDecorations>()
+            .is_some_and(|state| state.0.load(Ordering::Acquire))
+    })
+}
 
 fn xdg_toplevel_policy_wants_floating(has_parent: bool, has_fixed_size: bool) -> bool {
     // xdg-dialog-v1 explicitly has no effect on an unattached toplevel. GTK
@@ -710,32 +739,66 @@ impl XdgShellHandler for WaylandState {
     }
 }
 
+impl WaylandState {
+    fn apply_xdg_decoration_mode(&mut self, toplevel: &ToplevelSurface, client_side: bool) {
+        set_client_side_decorations(toplevel, client_side);
+        let Some(win) = self.native.window_id_for_toplevel(toplevel) else {
+            return;
+        };
+        let core = &mut self.wm.core;
+        let width = core.state.config.window.border_width_px;
+        let Some(monitor) = core.state.model.client_owner_mut(win) else {
+            return;
+        };
+        let monitor_id = monitor.id();
+        let Some(client) = monitor.client_mut(win) else {
+            return;
+        };
+        if client.client_side_decorations == client_side {
+            return;
+        }
+        client.client_side_decorations = client_side;
+        let previous_width = client.border_width;
+        if !client.apply_decoration_preference(width, !client_side) {
+            return;
+        }
+        let rect = client.geo;
+        let border_changed = previous_width != client.border_width;
+        core.queue_layout_for_monitor(monitor_id);
+        if border_changed {
+            self.native.resize_window(&self.wm.core.state, win, rect);
+        }
+    }
+}
+
 impl XdgDecorationHandler for WaylandState {
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
-        use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
         toplevel.with_pending_state(|state| {
-            state.decoration_mode = Some(Mode::ServerSide);
+            state.decoration_mode = Some(DecorationMode::ServerSide);
         });
+        self.apply_xdg_decoration_mode(&toplevel, false);
         let _ = toplevel.send_configure();
     }
 
-    fn request_mode(
-        &mut self,
-        toplevel: ToplevelSurface,
-        mode: smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode,
-    ) {
+    fn request_mode(&mut self, toplevel: ToplevelSurface, mode: DecorationMode) {
         toplevel.with_pending_state(|state| {
             state.decoration_mode = Some(mode);
         });
+        self.apply_xdg_decoration_mode(&toplevel, matches!(mode, DecorationMode::ClientSide));
         let _ = toplevel.send_configure();
     }
 
     fn unset_mode(&mut self, toplevel: ToplevelSurface) {
-        use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
         toplevel.with_pending_state(|state| {
-            state.decoration_mode = Some(Mode::ServerSide);
+            state.decoration_mode = Some(DecorationMode::ServerSide);
         });
+        self.apply_xdg_decoration_mode(&toplevel, false);
         let _ = toplevel.send_configure();
+    }
+
+    fn decoration_destroyed(&mut self, toplevel: ToplevelSurface) {
+        // The client destroyed its decoration object and switches back to CSD.
+        self.apply_xdg_decoration_mode(&toplevel, true);
     }
 }
 

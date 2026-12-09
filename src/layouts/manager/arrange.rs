@@ -404,6 +404,9 @@ fn border_width_for_layout_client(
     is_tiling: bool,
     is_maximized: bool,
 ) -> i32 {
+    if client.client_side_decorations {
+        return 0;
+    }
     let strip_border = client.mode().is_true_fullscreen()
         || (!client.mode().is_fake_fullscreen()
             && client.mode().is_normal_tiling()

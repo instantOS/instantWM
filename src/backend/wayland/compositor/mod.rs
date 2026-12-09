@@ -55,6 +55,7 @@ pub use focus::{KeyboardFocusTarget, PointerFocusTarget};
 pub use render::PendingRenderTargets;
 pub(crate) use state::TOUCH_POINTER_BUTTON_CODE;
 pub use state::{PendingLaunchContextMarker, WaylandClientState, WaylandState, WindowIdMarker};
+pub(crate) use xdg_shell::client_side_decorations;
 
 use smithay::delegate_dispatch2;
 
