@@ -1,6 +1,6 @@
 pkgbase = instantwm
 	pkgdesc = A tiling window manager for X11 and Wayland
-	pkgver = 0.9.0
+	pkgver = 0.10.0
 	pkgrel = 1
 	epoch = 1
 	url = https://instantos.io
@@ -17,6 +17,7 @@ pkgbase = instantwm
 	depends = libx11
 	depends = libxcb
 	depends = libxkbcommon
+	depends = libxkbcommon-x11
 	depends = libxcursor
 	depends = libxinerama
 	depends = libxrandr
@@ -52,7 +53,7 @@ pkgbase = instantwm
 	optdepends = instantmenu: global shortcut approval and configuration dialogs
 	optdepends = xdg-desktop-portal: application global shortcuts
 	options = !lto
-	source = instantwm-0.9.0.tar.gz::https://github.com/instantOS/instantWM/archive/refs/tags/v0.9.0.tar.gz
+	source = instantwm-0.10.0.tar.gz::https://github.com/instantOS/instantWM/archive/refs/tags/v0.10.0.tar.gz
 	sha256sums = SKIP
 
 pkgname = instantwm

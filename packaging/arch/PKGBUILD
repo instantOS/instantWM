@@ -1,6 +1,6 @@
 # Maintainer: instantOS <hello@instantos.io>
 pkgname=instantwm
-pkgver=0.9.0
+pkgver=0.10.0
 pkgrel=1
 epoch=1
 pkgdesc="A tiling window manager for X11 and Wayland"
@@ -14,6 +14,7 @@ depends=(
     'libx11'
     'libxcb'
     'libxkbcommon'
+    'libxkbcommon-x11'
     'libxcursor'
     'libxinerama'
     'libxrandr'

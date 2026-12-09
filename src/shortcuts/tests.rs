@@ -426,6 +426,52 @@ fn portal_rejects_impersonation_duplicate_ids_and_foreign_paths() {
 }
 
 #[test]
+fn portal_backend_keeps_its_name_when_another_instance_starts_and_exits() {
+    let harness = Harness::new();
+    let mut contender = Shortcuts::default();
+    let (ready, _receiver) = mpsc::sync_channel(1);
+    // Let the second backend shut down immediately if it succeeds in starting.
+    contender.shared.tx.send(Event::Stop).unwrap();
+    let result = portal::serve(
+        contender.shared.clone(),
+        contender.rx.take().unwrap(),
+        Some(harness.bus.address.clone()),
+        ready,
+    );
+
+    // This fails with ServiceUnknown if the second instance took the name
+    // from the original backend and released it again when it stopped.
+    harness.create("after_contender");
+    assert!(matches!(result, Err(zbus::Error::NameTaken)));
+}
+
+#[test]
+fn portal_backend_neither_replaces_nor_allows_replacement() {
+    let harness = Harness::new();
+    let contender = harness.bus.connection();
+    assert!(matches!(
+        contender.request_name(NAME),
+        Err(zbus::Error::NameTaken)
+    ));
+
+    let bus = Bus::new();
+    let incumbent = bus.connection();
+    incumbent.request_name(NAME).unwrap();
+    let mut shortcuts = Shortcuts::default();
+    let (ready, _receiver) = mpsc::sync_channel(1);
+    shortcuts.shared.tx.send(Event::Stop).unwrap();
+    assert!(matches!(
+        portal::serve(
+            shortcuts.shared.clone(),
+            shortcuts.rx.take().unwrap(),
+            Some(bus.address.clone()),
+            ready,
+        ),
+        Err(zbus::Error::NameTaken)
+    ));
+}
+
+#[test]
 fn portal_frontend_restart_removes_its_sessions() {
     let mut harness = Harness::new();
     harness.create("one");

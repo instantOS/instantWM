@@ -200,11 +200,13 @@ impl Docking {
                         .commit(&pending.transaction);
                     if pending.origin == OutputTransactionOrigin::Client {
                         for head in &pending.transaction.heads {
-                            self.state
-                                .native
-                                .runtime
-                                .output_position_sources
-                                .insert(head.id.0.clone(), OutputPositionSource::ClientManaged);
+                            if !pending.preserved_heads.contains(&head.id) {
+                                self.state
+                                    .native
+                                    .runtime
+                                    .output_position_sources
+                                    .insert(head.id.0.clone(), OutputPositionSource::ClientManaged);
+                            }
                         }
                     }
                 }
@@ -327,6 +329,112 @@ impl Docking {
 }
 
 #[test]
+fn client_layout_echo_keeps_panel_intent_while_docked() {
+    for apply_before_reopen in [true, false] {
+        let mut fixture = Docking::new();
+        fixture.state.native.set_output_config(
+            "eDP-1",
+            &MonitorConfig {
+                scale: Some(1.5),
+                ..Default::default()
+            },
+        );
+        fixture.flush_and_check("scaled panel before closing the lid");
+        let panel_mode = fixture.state.native.observed_output_transaction().heads[0].mode;
+
+        fixture.lid(true);
+        fixture.flush_and_check("both dock displays active behind a closed lid");
+        let mut layout = fixture.state.native.observed_output_transaction();
+        assert!(
+            !layout
+                .heads
+                .iter()
+                .find(|head| head.id.0 == "eDP-1")
+                .unwrap()
+                .enabled
+        );
+        let dp = layout
+            .heads
+            .iter_mut()
+            .find(|head| head.id.0 == "DP-1")
+            .unwrap();
+        dp.position = Point::new(128, 0);
+        let position = dp.position;
+        fixture
+            .state
+            .native
+            .queue_client_output_transaction(OutputTransactionKind::Apply, layout);
+        if apply_before_reopen {
+            fixture.flush_and_check("client moves DP while the lid stays closed");
+        }
+
+        fixture.lid(false);
+        fixture.flush_and_check("panel restores with both dock heads still connected");
+        let observed = fixture.state.native.observed_output_transaction();
+        let panel = observed
+            .heads
+            .iter()
+            .find(|head| head.id.0 == "eDP-1")
+            .unwrap();
+        assert!(panel.enabled);
+        assert_eq!((panel.mode, panel.scale), (panel_mode, 1.5));
+        assert_eq!(
+            fixture.state.native.output_position_source("eDP-1"),
+            OutputPositionSource::Automatic
+        );
+        assert_eq!(
+            observed
+                .heads
+                .iter()
+                .find(|head| head.id.0 == "DP-1")
+                .unwrap()
+                .position,
+            position
+        );
+        for dock in observed.heads.iter().filter(|head| head.id != panel.id) {
+            assert!(dock.enabled);
+            assert!(!dock.logical_rect().intersects_other(&panel.logical_rect()));
+        }
+    }
+}
+
+#[test]
+fn client_disable_of_visible_panel_survives_lid_cycle() {
+    let mut fixture = Docking::new();
+    let mut layout = fixture.state.native.observed_output_transaction();
+    layout
+        .heads
+        .iter_mut()
+        .find(|head| head.id.0 == "eDP-1")
+        .unwrap()
+        .enabled = false;
+    fixture
+        .state
+        .native
+        .queue_client_output_transaction(OutputTransactionKind::Apply, layout);
+    fixture.flush_and_check("client explicitly disables the visible panel");
+    fixture.lid(true);
+    fixture.flush_and_check("lid closed with a disabled panel");
+
+    let layout = fixture.state.native.observed_output_transaction();
+    fixture
+        .state
+        .native
+        .queue_client_output_transaction(OutputTransactionKind::Apply, layout);
+    fixture.lid(false);
+    fixture.flush_and_check("lid opened with a disabled panel");
+    let observed = fixture.state.native.observed_output_transaction();
+    assert!(
+        !observed
+            .heads
+            .iter()
+            .find(|head| head.id.0 == "eDP-1")
+            .unwrap()
+            .enabled
+    );
+}
+
+#[test]
 fn rejected_client_disable_all_cannot_be_saved_by_a_queued_lid_recovery() {
     let mut fixture = Docking::new();
     fixture.lid(true);
@@ -338,9 +446,7 @@ fn rejected_client_disable_all_cannot_be_saved_by_a_queued_lid_recovery() {
     fixture
         .state
         .native
-        .runtime
-        .output_transactions
-        .submit_client(OutputTransactionKind::Apply, invalid);
+        .queue_client_output_transaction(OutputTransactionKind::Apply, invalid);
     fixture.lid(false);
     assert_eq!(
         fixture.flush(),
@@ -370,9 +476,7 @@ fn test_only_client_settings_do_not_leak_into_undocking_or_lid_restoration() {
     fixture
         .state
         .native
-        .runtime
-        .output_transactions
-        .submit_client(OutputTransactionKind::Test, tested.clone());
+        .queue_client_output_transaction(OutputTransactionKind::Test, tested.clone());
     assert!(fixture.flush().is_empty());
     assert!(
         fixture
@@ -395,9 +499,7 @@ fn test_only_client_settings_do_not_leak_into_undocking_or_lid_restoration() {
     fixture
         .state
         .native
-        .runtime
-        .output_transactions
-        .submit_client(OutputTransactionKind::Test, tested);
+        .queue_client_output_transaction(OutputTransactionKind::Test, tested);
     fixture.toggle_connector("DP-1");
     fixture.toggle_connector("HDMI-1");
     fixture.lid(false);
@@ -425,9 +527,7 @@ fn client_scale_rotation_and_negative_positions_survive_independent_dock_removal
     fixture
         .state
         .native
-        .runtime
-        .output_transactions
-        .submit_client(OutputTransactionKind::Apply, client);
+        .queue_client_output_transaction(OutputTransactionKind::Apply, client);
     assert!(fixture.flush().is_empty());
     for name in ["DP-1", "HDMI-1"] {
         fixture.lid(true);
@@ -525,9 +625,7 @@ fn stale_client_layout_after_partial_undock_cannot_change_the_surviving_outputs(
     fixture
         .state
         .native
-        .runtime
-        .output_transactions
-        .submit_client(OutputTransactionKind::Apply, client);
+        .queue_client_output_transaction(OutputTransactionKind::Apply, client);
     fixture.toggle_connector("DP-1");
     assert_eq!(
         fixture.flush(),
@@ -561,9 +659,7 @@ fn invalid_client_request_does_not_hide_an_earlier_queued_monitor_setting() {
     fixture
         .state
         .native
-        .runtime
-        .output_transactions
-        .submit_client(OutputTransactionKind::Apply, invalid);
+        .queue_client_output_transaction(OutputTransactionKind::Apply, invalid);
     fixture.lid(true);
     assert_eq!(
         fixture.flush(),

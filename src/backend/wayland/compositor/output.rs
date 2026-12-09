@@ -7,14 +7,14 @@ use crate::backend::wayland::compositor::WaylandNativeState;
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::utils::Transform;
-use std::sync::Mutex;
+use std::{collections::HashSet, sync::Mutex};
 
 use crate::backend::BackendVrrSupport;
 use crate::backend::output::{
     AdaptiveSyncPolicy, MonitorModeRequest, OutputHeadConfiguration, OutputId,
     OutputMode as TransactionOutputMode, OutputPosition, OutputPositionSource, OutputSnapshot,
     OutputTransaction, OutputTransactionError, OutputTransactionKind, OutputTransactionOrigin,
-    RequestId, plan_automatic_output_positions, position_after,
+    OutputTransactionRequest, RequestId, plan_automatic_output_positions, position_after,
 };
 use crate::backend::wayland::output::{
     clamp_output_size, from_smithay_mode, from_smithay_transform, to_smithay_mode,
@@ -298,6 +298,17 @@ impl WaylandNativeState {
 
     /// Desired configuration, before lid, mirror, and position projection.
     fn requested_output_transaction(&self) -> OutputTransaction {
+        self.runtime.requested_output_state.resolve(
+            &self.observed_output_transaction(),
+            self.pending_output_apply(|_| true)
+                .map(|pending| &pending.transaction),
+        )
+    }
+
+    fn pending_output_apply(
+        &self,
+        accept: impl Fn(&OutputTransactionRequest) -> bool,
+    ) -> Option<&OutputTransactionRequest> {
         let capabilities: Vec<_> =
             self.output_management_state
                 .outputs()
@@ -310,15 +321,77 @@ impl WaylandNativeState {
                     ),
                 })
                 .collect();
-        self.runtime.requested_output_state.resolve(
-            &self.observed_output_transaction(),
-            self.runtime
-                .output_transactions
-                .latest_pending_apply_matching(|pending| {
-                    pending.origin == OutputTransactionOrigin::CompositorPolicy
-                        || pending.transaction.validate(&capabilities).is_ok()
-                }),
-        )
+        self.runtime
+            .output_transactions
+            .latest_pending_apply_matching(|pending| {
+                accept(pending)
+                    && (pending.origin == OutputTransactionOrigin::CompositorPolicy
+                        || pending.transaction.validate(&capabilities).is_ok())
+            })
+    }
+
+    pub(crate) fn queue_client_output_transaction(
+        &mut self,
+        kind: OutputTransactionKind,
+        mut transaction: OutputTransaction,
+    ) -> RequestId {
+        let mut preserved_heads = HashSet::new();
+        // Keep rejecting client configurations that explicitly disable all heads.
+        if transaction.heads.iter().any(|head| head.enabled) {
+            let observed = self.observed_output_transaction();
+            let committed = self.runtime.requested_output_state.resolve(&observed, None);
+            for (observed, desired) in observed.heads.iter().zip(&committed.heads) {
+                if !observed.enabled && desired.enabled {
+                    preserved_heads.insert(observed.id.clone());
+                }
+            }
+            preserved_heads.retain(|id| {
+                transaction
+                    .heads
+                    .iter()
+                    .any(|head| head.id == *id && !head.enabled)
+            });
+            if !preserved_heads.is_empty() {
+                let requested = self.requested_output_transaction();
+                let mut occupied: Vec<_> = transaction
+                    .heads
+                    .iter()
+                    .filter(|head| head.enabled)
+                    .map(OutputHeadConfiguration::logical_rect)
+                    .collect();
+                for head in &mut transaction.heads {
+                    if !preserved_heads.contains(&head.id) {
+                        continue;
+                    }
+                    // This head was advertised disabled by lid policy. A complete
+                    // client layout must echo that state even to change another head.
+                    *head = requested
+                        .heads
+                        .iter()
+                        .find(|requested| requested.id == head.id)
+                        .expect("preserved heads are present in the published layout")
+                        .clone();
+                    if head.enabled
+                        && self.output_position_source(&head.id.0)
+                            == OutputPositionSource::Automatic
+                        && occupied
+                            .iter()
+                            .any(|rect| rect.intersects_other(&head.logical_rect()))
+                    {
+                        head.position = position_after(occupied.iter().copied());
+                    }
+                    if head.enabled {
+                        occupied.push(head.logical_rect());
+                    }
+                }
+            }
+        }
+        let id = self
+            .runtime
+            .output_transactions
+            .submit_client(kind, transaction, preserved_heads);
+        self.request_render();
+        id
     }
 
     pub(crate) fn lid_output_projection(
@@ -417,10 +490,8 @@ impl WaylandNativeState {
         configs: &std::collections::HashMap<String, crate::config::config_toml::MonitorConfig>,
     ) {
         let mut transaction = self.requested_output_transaction();
-        // A client may have persisted the panel's advertised disabled state
-        // while the lid was closed. Once the dock disappears, simply replaying
-        // that intent fails validation forever, even after opening the lid.
-        // Recover a panel unless persistent monitor policy explicitly opts out.
+        // A runtime single-display layout can lose its last enabled head on
+        // undocking. Recover a panel unless persistent policy opts out.
         let mut fallback_panels: Vec<_> = self
             .output_management_state
             .outputs()
@@ -456,6 +527,17 @@ impl WaylandNativeState {
             .active_pairs(|name| enabled.contains(name))
             .map(|(mirror, _)| mirror.to_string())
             .collect();
+        let pending_client =
+            self.pending_output_apply(|pending| pending.origin == OutputTransactionOrigin::Client);
+        // A lid event can queue this projection before a client apply commits
+        // its position ownership. Keep the positions that apply will claim.
+        let position_source = |id: &OutputId| {
+            if pending_client.is_some_and(|pending| !pending.preserved_heads.contains(id)) {
+                OutputPositionSource::ClientManaged
+            } else {
+                self.output_position_source(&id.0)
+            }
+        };
         let mut released: Vec<_> = self
             .runtime
             .projected_mirrors
@@ -477,7 +559,7 @@ impl WaylandNativeState {
             if config.is_none_or(|config| config.scale.is_none()) {
                 head.scale = 1.0;
             }
-            if self.output_position_source(&name) == OutputPositionSource::Automatic {
+            if position_source(&head.id) == OutputPositionSource::Automatic {
                 head.position = position_after(occupied);
             }
         }
@@ -489,7 +571,7 @@ impl WaylandNativeState {
             .map(|head| OutputPosition {
                 id: head.id.0.clone(),
                 rect: head.logical_rect(),
-                source: self.output_position_source(&head.id.0),
+                source: position_source(&head.id),
             })
             .collect();
         for (name, position) in plan_automatic_output_positions(&mut positions) {
