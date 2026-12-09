@@ -122,8 +122,11 @@ fn selected_entry<'a>(view: &'a MenuView, answer: &str) -> Option<&'a MenuEntry>
     if let Ok(index) = answer.parse::<usize>() {
         view.entries.get(index)
     } else {
+        // Separators are never rendered as choices, so their empty display
+        // label must not match an answer.
         view.entries
             .iter()
+            .filter(|entry| !entry.separator)
             .find(|entry| sanitize_label(&entry.display_label(), MAX_MENU_LABEL_CHARS) == answer)
     }
 }
@@ -142,6 +145,14 @@ fn finish(ctx: &mut WmCtx<'_>, generation: u64, presentation: TrayMenuPresentati
     if presentation.revision != wm.bar.systray_host.menu.revision()
         || !host.hosting(wm.state.config.systray.menu_backend)
     {
+        return;
+    }
+    // instantMENU writes no line when the menu is dismissed (a click outside,
+    // Escape, or the output closing). Empty output is a dismissal, never a
+    // selection: separators have an empty display label, so label matching
+    // would otherwise turn dismissals into an immediate re-presentation.
+    if answer.is_empty() {
+        crate::systray::close_menu(wm);
         return;
     }
     let Some(entry) = selected_entry(&presentation.view, answer) else {
@@ -529,16 +540,31 @@ mod lifecycle_tests {
     use std::process::Stdio;
     use std::time::Duration;
 
+    fn entry(label: &str) -> MenuEntry {
+        MenuEntry {
+            label: label.into(),
+            width: 80,
+            enabled: true,
+            separator: false,
+            toggle: MenuToggle::None,
+            action: MenuAction::Activate(7),
+        }
+    }
+
     fn view(label: &str) -> MenuView {
         MenuView {
-            entries: vec![MenuEntry {
-                label: label.into(),
-                width: 80,
-                enabled: true,
-                separator: false,
-                toggle: MenuToggle::None,
-                action: MenuAction::Activate(7),
-            }],
+            entries: vec![entry(label)],
+        }
+    }
+
+    fn separator() -> MenuEntry {
+        MenuEntry {
+            label: String::new(),
+            width: 24,
+            enabled: false,
+            separator: true,
+            toggle: MenuToggle::None,
+            action: MenuAction::Activate(0),
         }
     }
 
@@ -714,6 +740,45 @@ mod lifecycle_tests {
                     .is_none()
             );
         }
+    }
+
+    #[test]
+    fn empty_dismissal_does_not_match_a_separator_and_reopen_the_menu() {
+        let (mut wm, mut event_loop) = fixture();
+        let menu = &mut wm.core.bar.systray_host.menu;
+        menu.begin(4);
+        menu.apply(
+            4,
+            Some(MenuView {
+                entries: vec![entry("Open"), separator(), entry("Quit")],
+            }),
+        );
+        present(&mut wm, command("cat >/dev/null"));
+        event_loop
+            .dispatch(Duration::from_secs(5), &mut wm)
+            .unwrap();
+        assert!(
+            wm.core.bar.systray_host.menu.presentation().is_none(),
+            "empty output is a dismissal, not a separator selection"
+        );
+        assert!(
+            wm.core
+                .bar
+                .systray_host
+                .instantmenu
+                .presenter
+                .source
+                .is_none()
+        );
+        assert!(
+            wm.core
+                .bar
+                .systray_host
+                .instantmenu
+                .presenter
+                .child
+                .is_none()
+        );
     }
 
     #[test]
