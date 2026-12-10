@@ -292,23 +292,28 @@ fn lazy_start_idle_shutdown_and_crash_recovery_keep_the_same_display() {
     drive_until(&mut event_loop, &mut state, Duration::from_secs(5), |s| {
         s.native.space.elements().any(|w| w.x11_surface().is_some())
     });
-    let pid = state
-        .native
-        .xwayland_session
-        .as_ref()
-        .unwrap()
-        .server
-        .as_ref()
-        .unwrap()
-        .pid;
-    // This PID comes from Child::id(), not SO_PEERCRED on the inherited socket.
-    assert!(
-        rustix::process::kill_process(
-            rustix::process::Pid::from_raw(i32::try_from(pid).unwrap()).unwrap(),
-            rustix::process::Signal::KILL,
-        )
-        .is_ok()
-    );
+    let pidfd = {
+        let server = state
+            .native
+            .xwayland_session
+            .as_ref()
+            .unwrap()
+            .server
+            .as_ref()
+            .unwrap();
+        server
+            .client
+            .get_data::<smithay::xwayland::XWaylandClientData>()
+            .and_then(|data| data.pidfd())
+            .expect("pidfd for the Xwayland child")
+            .try_clone_to_owned()
+            .expect("clone the Xwayland pidfd")
+    };
+    // Kill through the pidfd Smithay opened for the child at spawn.
+    // SO_PEERCRED cannot identify Xwayland: Smithay creates the socketpair in
+    // this process and the child merely inherits one end, so peer credentials
+    // would name this test process, not Xwayland.
+    assert!(rustix::process::pidfd_send_signal(&pidfd, rustix::process::Signal::KILL).is_ok());
     drive_until(&mut event_loop, &mut state, Duration::from_secs(5), |s| {
         s.native.xwayland_session.as_ref().unwrap().server.is_none()
     });
