@@ -324,9 +324,15 @@ impl WaylandNativeState {
         self.send_toplevel_configure_with_presentation(window, size, presentation)
     }
 
-    /// Send an activation configure using an explicit core presentation view.
+    /// Send a configure using an explicit core presentation view.
+    ///
     /// Shared actions already borrow the WM; native projection consumes their
     /// view instead of trying to borrow the WM owner again.
+    ///
+    /// `presentation: None` means the caller has no presentation update (for
+    /// example an activation-only change) and the current protocol state is
+    /// preserved. Compositor-owned states are only set when the same
+    /// configure carries a positive size, as required by xdg-shell.
     pub(crate) fn send_toplevel_configure_with_presentation(
         &mut self,
         window: &Window,
@@ -338,26 +344,39 @@ impl WaylandNativeState {
             .user_data()
             .get::<WindowIdMarker>()
             .is_some_and(|marker| self.active_resize == Some(marker.id));
-        let is_fullscreen = presentation.is_some_and(|state| state.0);
-        let is_maximized = presentation.is_some_and(|state| state.1);
         toplevel.with_pending_state(|state| {
             if let Some(size) = size {
                 state.size = Some(size);
             }
+            // A compositor-owned presentation (maximized/fullscreen) means the
+            // compositor also owns the size. Advertising it without one makes
+            // the client treat its bounds as empty: Chromium asserts in
+            // xdg_surface.set_window_geometry and SIGTRAPs, and other clients
+            // may commit zero-sized buffers. Keep the state pending until a
+            // real size can accompany it. Smithay initializes the pending
+            // size from the last sent/acked state, so a state-only configure
+            // after a sized one still carries the size the client will see.
+            let has_size = pending_size_is_usable(state.size);
             if is_resizing {
                 state.states.set(ToplevelState::Resizing);
             } else {
                 state.states.unset(ToplevelState::Resizing);
             }
-            if is_fullscreen {
-                state.states.set(ToplevelState::Fullscreen);
-            } else {
-                state.states.unset(ToplevelState::Fullscreen);
-            }
-            if is_maximized {
-                state.states.set(ToplevelState::Maximized);
-            } else {
-                state.states.unset(ToplevelState::Maximized);
+            // `None` means the caller only has an activation update and the
+            // current protocol presentation must be preserved. Resolving it as
+            // "not maximized/fullscreen" would flap every tiled window through
+            // a normal-state configure whenever focus moves.
+            if let Some((is_fullscreen, is_maximized)) = presentation {
+                if is_fullscreen && has_size {
+                    state.states.set(ToplevelState::Fullscreen);
+                } else {
+                    state.states.unset(ToplevelState::Fullscreen);
+                }
+                if is_maximized && has_size {
+                    state.states.set(ToplevelState::Maximized);
+                } else {
+                    state.states.unset(ToplevelState::Maximized);
+                }
             }
         });
         // Explicit geometry dispatch always needs a correlation serial,
@@ -405,6 +424,16 @@ impl WaylandNativeState {
             self.send_toplevel_configure_with_presentation(&window, None, Some(presentation));
         }
     }
+}
+
+/// Whether a pending xdg-toplevel size is a real size a client can use,
+/// rather than the `(0, 0)` "no suggestion" placeholder. Compositor-owned
+/// states (maximized/fullscreen) must only be advertised together with a
+/// usable size; see `send_toplevel_configure_with_presentation`.
+pub(crate) fn pending_size_is_usable(
+    size: Option<smithay::utils::Size<i32, smithay::utils::Logical>>,
+) -> bool {
+    size.is_some_and(|size| size.w > 0 && size.h > 0)
 }
 
 /// Protocol-visible `(fullscreen, maximized)` flags of a managed window.

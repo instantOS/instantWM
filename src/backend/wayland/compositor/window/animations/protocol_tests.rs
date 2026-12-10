@@ -681,6 +681,16 @@ fn owned_focus_projects_policy_and_native_state_synchronously() {
         let element = state.native.find_window(win).unwrap().clone();
         state.native.space.map_element(element, (0, 0), false);
     }
+    // A real fullscreen/tiled transition projects its geometry before focus.
+    // Seed sizes so the activation configures can legally carry the state.
+    for win in [a, b] {
+        let element = state.native.find_window(win).unwrap().clone();
+        state.native.send_toplevel_configure(
+            &state.wm.core.state,
+            &element,
+            Some(smithay::utils::Size::from((1920, 1080))),
+        );
+    }
     state.native.command_queue.borrow_mut().clear();
 
     state.native.push_command(WmCommand::FocusWindow(b));
@@ -965,6 +975,44 @@ fn pending_toplevel_fullscreen_configure_carries_monitor_size() {
             .unwrap()
             .contains(&(xdg_toplevel::State::Fullscreen as u32))
     );
+}
+
+/// Without any monitor there is no provisional size to accompany a pre-map
+/// maximize request. The state must not be advertised (with empty bounds)
+/// yet; the recorded intent goes out with a real size once a monitor exists.
+#[test]
+fn pending_toplevel_maximize_without_a_monitor_is_not_advertised() {
+    let (mut event_loop, mut state) = crate::test_support::new_compositor();
+
+    let (conn, mut queue, mut client) = connect_pending_native_window(&mut event_loop, &mut state);
+    client.toplevel.as_ref().unwrap().set_maximized();
+    pump(&mut event_loop, &mut state, &conn, &mut queue, &mut client);
+
+    let maximized = xdg_toplevel::State::Maximized as u32;
+    assert!(
+        !client
+            .states
+            .iter()
+            .any(|states| states.contains(&maximized)),
+        "maximized must not be advertised without a size: {:?}",
+        client.sizes.iter().zip(&client.states).collect::<Vec<_>>()
+    );
+
+    let monitor = state.wm.core.state.model.monitors.push(
+        MonitorBuilder::new()
+            .rect(Rect::new(0, 0, 1000, 800), Rect::new(0, 0, 1000, 700))
+            .bar(0, false)
+            .tag_count(1)
+            .selected_tags(TagMask::single(1).unwrap())
+            .build(),
+    );
+    state.wm.core.state.model.monitors.set_selected(monitor);
+
+    client.toplevel.as_ref().unwrap().set_maximized();
+    pump(&mut event_loop, &mut state, &conn, &mut queue, &mut client);
+
+    assert_eq!(client.sizes.last().copied(), Some((1000, 700)));
+    assert!(client.states.last().unwrap().contains(&maximized));
 }
 
 /// Unblocking a native commit is protocol dispatch, even when a render/timing
@@ -1414,4 +1462,154 @@ fn check_tiled_constrained_commit(reply_before_completion: bool) {
         Some((target.x + border + target.w - 960, target.y + border).into()),
         "the final far edge must not depend on when the client replies"
     );
+}
+
+/// A tiled client is presented as maximized. The first configure that says so
+/// must carry a real size: Chromium treats "maximized with empty bounds" as a
+/// zero-sized window geometry and aborts with SIGTRAP. State-only activation
+/// configures run before layout has chosen a size, so the compositor-owned
+/// state has to remain pending until the size is available.
+#[test]
+fn compositor_owned_state_is_not_advertised_without_a_size() {
+    let (mut event_loop, mut state) = crate::test_support::new_compositor();
+    let monitor = state.wm.core.state.model.monitors.push(
+        MonitorBuilder::new()
+            .rect(Rect::new(0, 0, 1000, 700), Rect::new(0, 0, 1000, 700))
+            .build(),
+    );
+    state.wm.core.state.model.monitors.set_selected(monitor);
+    let (conn, mut queue, mut client, win) = connect_native_window(&mut event_loop, &mut state);
+    add_client(
+        &mut state.wm.core.state.model,
+        monitor,
+        Client {
+            win,
+            geo: Rect::new(0, 0, 1000, 700),
+            ..Client::default()
+        },
+    );
+
+    state
+        .native
+        .sync_window_presentation(&state.wm.core.state, win);
+    pump(&mut event_loop, &mut state, &conn, &mut queue, &mut client);
+
+    let maximized = xdg_toplevel::State::Maximized as u32;
+    assert!(
+        !client
+            .states
+            .iter()
+            .zip(&client.sizes)
+            .any(|(states, (w, h))| states.contains(&maximized) && (*w <= 0 || *h <= 0)),
+        "maximized must not be advertised with empty bounds: {:?}",
+        client.sizes.iter().zip(&client.states).collect::<Vec<_>>()
+    );
+
+    // Once layout supplies the authoritative size, the state is advertised on
+    // the same configure.
+    let element = state.native.find_window(win).unwrap().clone();
+    state.native.send_toplevel_configure(
+        &state.wm.core.state,
+        &element,
+        Some(smithay::utils::Size::from((1000, 700))),
+    );
+    pump(&mut event_loop, &mut state, &conn, &mut queue, &mut client);
+
+    assert_eq!(client.sizes.last().copied(), Some((1000, 700)));
+    assert!(client.states.last().unwrap().contains(&maximized));
+
+    // An activation-only update carries no presentation flags. It must not
+    // resolve them as "normal" and clear the maximized state with a second
+    // configure.
+    let configure_count = client.sizes.len();
+    state
+        .native
+        .send_toplevel_configure_with_presentation(&element, None, None);
+    pump(&mut event_loop, &mut state, &conn, &mut queue, &mut client);
+    assert_eq!(client.sizes.len(), configure_count);
+    assert!(client.states.last().unwrap().contains(&maximized));
+
+    // Fullscreen follows the same rule. A second window has no sized
+    // configure yet, so its fullscreen state must stay pending until layout
+    // supplies geometry.
+    let (conn2, mut queue2, mut client2, win2) = connect_native_window(&mut event_loop, &mut state);
+    add_client(
+        &mut state.wm.core.state.model,
+        monitor,
+        Client {
+            win: win2,
+            geo: Rect::new(0, 0, 1000, 700),
+            ..Client::default()
+        },
+    );
+    let _ = state
+        .wm
+        .core
+        .state
+        .model
+        .set_fullscreen(win2, true)
+        .unwrap();
+    state
+        .native
+        .sync_window_presentation(&state.wm.core.state, win2);
+    pump(
+        &mut event_loop,
+        &mut state,
+        &conn2,
+        &mut queue2,
+        &mut client2,
+    );
+
+    let fullscreen = xdg_toplevel::State::Fullscreen as u32;
+    assert!(
+        !client2
+            .states
+            .iter()
+            .any(|states| states.contains(&fullscreen)),
+        "fullscreen must not be advertised before a size exists: {:?}",
+        client2
+            .sizes
+            .iter()
+            .zip(&client2.states)
+            .collect::<Vec<_>>()
+    );
+
+    let element2 = state.native.find_window(win2).unwrap().clone();
+    state.native.send_toplevel_configure(
+        &state.wm.core.state,
+        &element2,
+        Some(smithay::utils::Size::from((1000, 700))),
+    );
+    pump(
+        &mut event_loop,
+        &mut state,
+        &conn2,
+        &mut queue2,
+        &mut client2,
+    );
+    assert_eq!(client2.sizes.last().copied(), Some((1000, 700)));
+    assert!(client2.states.last().unwrap().contains(&fullscreen));
+
+    // Leaving fullscreen is a clearing update: it applies even without a new
+    // size, reusing the size the client was last configured with.
+    let _ = state
+        .wm
+        .core
+        .state
+        .model
+        .set_fullscreen(win2, false)
+        .unwrap();
+    state
+        .native
+        .sync_window_presentation(&state.wm.core.state, win2);
+    pump(
+        &mut event_loop,
+        &mut state,
+        &conn2,
+        &mut queue2,
+        &mut client2,
+    );
+    assert_eq!(client2.sizes.last().copied(), Some((1000, 700)));
+    assert!(!client2.states.last().unwrap().contains(&fullscreen));
+    assert!(client2.states.last().unwrap().contains(&maximized));
 }

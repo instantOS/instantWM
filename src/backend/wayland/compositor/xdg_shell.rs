@@ -47,7 +47,9 @@ use smithay::{
     },
 };
 
-use super::{focus::KeyboardFocusTarget, state::WaylandState};
+use super::{
+    focus::KeyboardFocusTarget, state::WaylandState, window::properties::pending_size_is_usable,
+};
 
 /// Per-toplevel xdg-decoration state, retained across the deferred window
 /// creation between an initial commit and the first buffer.
@@ -142,17 +144,28 @@ impl WaylandState {
         // configure instead of leaving the client to choose.
         let size = self.pending_presentation_size(surface, presentation);
         surface.with_pending_state(|state| {
-            if presentation.fullscreen {
+            if let Some(size) = size {
+                state.size = Some(size);
+            }
+            // Mirror the managed configure invariant: a compositor-owned
+            // state without a usable size is a contradictory (and
+            // Chromium-crashing) configure, so *setting* fullscreen/maximized
+            // requires one. Clearing always applies. If no monitor is
+            // available yet there is also no prior flag to clear, so in
+            // practice nothing is advertised and `send_pending_configure`
+            // below deduplicates; the intent stays recorded above and the
+            // map transaction advertises it together with real geometry.
+            let has_size = pending_size_is_usable(state.size);
+            if presentation.fullscreen && has_size {
                 state.states.set(ToplevelState::Fullscreen);
             } else {
                 state.states.unset(ToplevelState::Fullscreen);
             }
-            if presentation.maximized {
+            if presentation.maximized && has_size {
                 state.states.set(ToplevelState::Maximized);
             } else {
                 state.states.unset(ToplevelState::Maximized);
             }
-            state.size = size;
         });
         surface.send_pending_configure();
     }
