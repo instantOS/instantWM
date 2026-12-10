@@ -3,13 +3,15 @@
 //! This module is the public face of everything rendering-related.
 //! Internal implementation is split across focused sub-modules:
 //!
-//! | Sub-module | Contents                                               |
-//! |------------|--------------------------------------------------------|
-//! | [`ffi`]    | Raw `extern "C"` bindings (X11, Xft, Fontconfig)      |
-//! | [`color`]  | [`Color`] (color), [`Cursor`] (cursor), X11 color schemes |
-//! | [`font`]   | [`Fnt`] font / fontset linked-list                     |
-//! |            |                                                       |
+//! | Sub-module  | Contents                                                      |
+//! |-------------|---------------------------------------------------------------|
+//! | [`ffi`]     | Raw `extern "C"` bindings (X11, Xft, Fontconfig)              |
+//! | [`color`]   | [`Color`], [`Cursor`] and X11 color schemes                   |
+//! | [`font`]    | [`Fnt`] font / fontset linked-list                            |
 //! | [`context`] | [`DrawContext`] drawing context — the main public type        |
+//!
+//! `context` is itself split by concern: `image` uploads and caches XRender
+//! pictures, `scheme` allocates colors, and `text` renders text.
 //!
 //! # Typical usage
 //!
