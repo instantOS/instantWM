@@ -196,15 +196,31 @@ fn leave_real_fullscreen(client: &mut Client, work_rect: Rect) -> Option<Rect> {
 
 /// Whether the application should perceive its window as maximized.
 ///
-/// Tiling presentations deliberately expose the tiled policy through the
-/// application's maximize/restore control. In a global floating
-/// presentation, maximization retains its literal full-work-area meaning.
+/// In a tiling presentation the compositor owns the size and the
+/// maximize/restore control is used as the tile/float switch, so every tiled
+/// window is presented as maximized (the same lie Hyprland uses for CSD
+/// suppression). This is intentional protocol compatibility, not a geometry
+/// claim — it must always be accompanied by a positive size.
+///
+/// In a global floating presentation the window is free-positioned, so
+/// maximization retains its literal full-work-area meaning for whichever
+/// placement it has.
 pub(crate) fn protocol_maximized(monitor: &Monitor, client: &Client) -> bool {
     if monitor.current_layout() == PresentationMode::Floating {
         client.mode().has_maximized_presentation()
     } else {
         client.placement() == ClientPlacement::Tiling
     }
+}
+
+/// Whether the application should be told its edges are tiled.
+///
+/// True only for a window that is actually in the tiling placement of a
+/// non-floating presentation. Floating windows are never tiled, even on a
+/// monitor whose layout is floating.
+pub(crate) fn protocol_tiled(monitor: &Monitor, client: &Client) -> bool {
+    monitor.current_layout() != PresentationMode::Floating
+        && client.placement() == ClientPlacement::Tiling
 }
 
 /// Reach a client through the monitor already resolved as its owner.
@@ -851,6 +867,28 @@ mod tests {
         let (model, win, _) = model_with_client(ClientMode::tiled());
 
         assert_eq!(model.client_protocol_maximized(win), Some(true));
+    }
+
+    #[test]
+    fn tiled_placement_is_tiled_and_floating_is_not() {
+        let (model, tiled_win, _) = model_with_client(ClientMode::tiled());
+        let view = model.client_view(tiled_win).unwrap();
+        assert!(protocol_tiled(view.monitor, view.client));
+
+        let (model, floating_win, _) = model_with_client(ClientMode::floating());
+        let view = model.client_view(floating_win).unwrap();
+        assert!(!protocol_tiled(view.monitor, view.client));
+
+        // A tiling-placed window in the global floating presentation is
+        // free-positioned, so it is not tiled either.
+        let (mut model, tiled_win, monitor_id) = model_with_client(ClientMode::tiled());
+        model
+            .monitor_mut(monitor_id)
+            .unwrap()
+            .per_tag_state()
+            .presentation = crate::layouts::PresentationMode::Floating;
+        let view = model.client_view(tiled_win).unwrap();
+        assert!(!protocol_tiled(view.monitor, view.client));
     }
 
     #[test]

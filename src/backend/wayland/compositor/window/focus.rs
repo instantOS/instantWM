@@ -89,7 +89,11 @@ impl WaylandState {
     ///
     /// It does **not** update `mon.selected`. The WM layer
     /// ([`crate::focus::focus`]) is the single authority for `mon.selected`.
-    pub(crate) fn focus_window(&mut self, window: WindowId, presentation: Option<(bool, bool)>) {
+    pub(crate) fn focus_window(
+        &mut self,
+        window: WindowId,
+        presentation: Option<(bool, bool, bool)>,
+    ) {
         let serial = SERIAL_COUNTER.next_serial();
         let focus_window = self.native.find_window(window).cloned();
 
@@ -149,7 +153,7 @@ impl WaylandState {
         &mut self,
         window: WindowId,
         activated: bool,
-        presentation: Option<(bool, bool)>,
+        presentation: Option<(bool, bool, bool)>,
     ) {
         let Some(element) = self.native.window_index.get(&window).cloned() else {
             return;

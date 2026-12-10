@@ -180,8 +180,10 @@ fn connect_pending_native_window(
     };
     let compositor: wl_compositor::WlCompositor =
         registry.bind(global("wl_compositor"), 1, &queue.handle(), ());
+    // Bind v2 so the compositor's `tiled_*` states are not filtered out
+    // (they require xdg-shell >= 2; v1 clients only receive `maximized`).
     let shell: xdg_wm_base::XdgWmBase =
-        registry.bind(global("xdg_wm_base"), 1, &queue.handle(), ());
+        registry.bind(global("xdg_wm_base"), 2, &queue.handle(), ());
     let surface = compositor.create_surface(&queue.handle(), ());
     let xdg = shell.get_xdg_surface(&surface, &queue.handle(), ());
     client.toplevel = Some(xdg.get_toplevel(&queue.handle(), ()));
@@ -1517,6 +1519,16 @@ fn compositor_owned_state_is_not_advertised_without_a_size() {
 
     assert_eq!(client.sizes.last().copied(), Some((1000, 700)));
     assert!(client.states.last().unwrap().contains(&maximized));
+    // A tiled window is also told all of its edges are tiled, so CSD clients
+    // suppress shadows and decorations on every edge (see properties.rs).
+    for edge in [
+        xdg_toplevel::State::TiledLeft,
+        xdg_toplevel::State::TiledRight,
+        xdg_toplevel::State::TiledTop,
+        xdg_toplevel::State::TiledBottom,
+    ] {
+        assert!(client.states.last().unwrap().contains(&(edge as u32)));
+    }
 
     // An activation-only update carries no presentation flags. It must not
     // resolve them as "normal" and clear the maximized state with a second
@@ -1612,4 +1624,41 @@ fn compositor_owned_state_is_not_advertised_without_a_size() {
     assert_eq!(client2.sizes.last().copied(), Some((1000, 700)));
     assert!(!client2.states.last().unwrap().contains(&fullscreen));
     assert!(client2.states.last().unwrap().contains(&maximized));
+
+    // A floating window is neither maximized nor tiled. Give it a size so the
+    // state projection is delivered, then both states must be absent.
+    let (conn3, mut queue3, mut client3, win3) = connect_native_window(&mut event_loop, &mut state);
+    add_client(
+        &mut state.wm.core.state.model,
+        monitor,
+        Client {
+            win: win3,
+            geo: Rect::new(100, 100, 500, 300),
+            mode: crate::types::ClientMode::floating(),
+            ..Client::default()
+        },
+    );
+    let element3 = state.native.find_window(win3).unwrap().clone();
+    state.native.send_toplevel_configure(
+        &state.wm.core.state,
+        &element3,
+        Some(smithay::utils::Size::from((500, 300))),
+    );
+    pump(
+        &mut event_loop,
+        &mut state,
+        &conn3,
+        &mut queue3,
+        &mut client3,
+    );
+    let floating_states = client3.states.last().unwrap();
+    assert!(!floating_states.contains(&maximized));
+    for edge in [
+        xdg_toplevel::State::TiledLeft,
+        xdg_toplevel::State::TiledRight,
+        xdg_toplevel::State::TiledTop,
+        xdg_toplevel::State::TiledBottom,
+    ] {
+        assert!(!floating_states.contains(&(edge as u32)));
+    }
 }

@@ -332,12 +332,15 @@ impl WaylandNativeState {
     /// `presentation: None` means the caller has no presentation update (for
     /// example an activation-only change) and the current protocol state is
     /// preserved. Compositor-owned states are only set when the same
-    /// configure carries a positive size, as required by xdg-shell.
+    /// configure carries a positive size, as required by xdg-shell. Tiled
+    /// windows are additionally advertised maximized (the tile/float switch)
+    /// together with all four `tiled_*` edge states; floating windows get
+    /// neither `maximized` nor `tiled_*` unless literally maximized.
     pub(crate) fn send_toplevel_configure_with_presentation(
         &mut self,
         window: &Window,
         size: Option<smithay::utils::Size<i32, smithay::utils::Logical>>,
-        presentation: Option<(bool, bool)>,
+        presentation: Option<(bool, bool, bool)>,
     ) -> Option<smithay::utils::Serial> {
         let toplevel = window.toplevel()?;
         let is_resizing = window
@@ -366,7 +369,7 @@ impl WaylandNativeState {
             // current protocol presentation must be preserved. Resolving it as
             // "not maximized/fullscreen" would flap every tiled window through
             // a normal-state configure whenever focus moves.
-            if let Some((is_fullscreen, is_maximized)) = presentation {
+            if let Some((is_fullscreen, is_maximized, is_tiled)) = presentation {
                 if is_fullscreen && has_size {
                     state.states.set(ToplevelState::Fullscreen);
                 } else {
@@ -376,6 +379,28 @@ impl WaylandNativeState {
                     state.states.set(ToplevelState::Maximized);
                 } else {
                     state.states.unset(ToplevelState::Maximized);
+                }
+                // Advertise all four tiled edges for every tiled window,
+                // regardless of gaps or actual adjacency (Hyprland does the
+                // same for every window). This is CSD suppression, not a
+                // geometry claim: instantWM draws its own borders and no
+                // shadows, and decorations/shadows outside the window
+                // geometry would overlap neighbouring tiles. Unlike
+                // maximized/fullscreen they carry no size requirement, so a
+                // tiled window may legally receive them on a state-only
+                // configure. GTK ignores tiled_*; maximized above is what
+                // it conforms to.
+                for edge in [
+                    ToplevelState::TiledLeft,
+                    ToplevelState::TiledRight,
+                    ToplevelState::TiledTop,
+                    ToplevelState::TiledBottom,
+                ] {
+                    if is_tiled {
+                        state.states.set(edge);
+                    } else {
+                        state.states.unset(edge);
+                    }
                 }
             }
         });
@@ -411,7 +436,7 @@ impl WaylandNativeState {
         let Some(window) = self.find_window(win).cloned() else {
             return;
         };
-        let Some(presentation @ (is_fullscreen, maximized)) =
+        let Some(presentation @ (is_fullscreen, maximized, _)) =
             protocol_presentation(&core_view.model, win)
         else {
             return;
@@ -436,17 +461,19 @@ pub(crate) fn pending_size_is_usable(
     size.is_some_and(|size| size.w > 0 && size.h > 0)
 }
 
-/// Protocol-visible `(fullscreen, maximized)` flags of a managed window.
+/// Protocol-visible `(fullscreen, maximized, tiled)` flags of a managed
+/// window.
 ///
 /// `None` means the window is not (or no longer) managed.
 pub(crate) fn protocol_presentation(
     model: &crate::model::WmModel,
     win: WindowId,
-) -> Option<(bool, bool)> {
+) -> Option<(bool, bool, bool)> {
     model.client_view(win).map(|view| {
         (
             view.client.mode().is_fullscreen(),
             crate::client::mode::protocol_maximized(view.monitor, view.client),
+            crate::client::mode::protocol_tiled(view.monitor, view.client),
         )
     })
 }
