@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0](https://github.com/instantOS/instantWM/compare/v0.10.0...v0.11.0) - 2026-12-11
+
+### Added
+
+- honor client-side decorations and Xwayland reservations
+
+### Fixed
+
+- prevent portal backend name replacement
+- preserve panel settings across docked lid reopen
+
+### Other
+
+- fix ci deps
+- Merge branch 'dev'
+- update stuff
+- Merge branch 'dev' of https://github.com/instantOS/instantWM into dev
+
 ## [0.10.0](https://github.com/instantOS/instantWM/compare/v0.9.0...v0.10.0) - 2026-12-04
 
 ### Added
