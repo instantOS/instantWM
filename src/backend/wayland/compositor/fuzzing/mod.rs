@@ -719,7 +719,18 @@ impl Harness {
         for peer in self.peers.iter_mut() {
             *peer = None;
         }
-        self.pump();
+        // Peer teardown reaches the backend asynchronously. A single pump is
+        // usually enough, but a loaded test runner can deliver the disconnect
+        // after it, which looks like a leaked window. Drain until the hostile
+        // clients are gone, bounded so a real leak still fails below.
+        for _ in 0..32 {
+            self.pump();
+            if self.state.wm.core.state.model.client_count() == 1
+                && self.state.native.window_index.len() == 1
+            {
+                break;
+            }
+        }
         self.heartbeat();
         assert_eq!(
             self.state.wm.core.state.model.client_count(),
