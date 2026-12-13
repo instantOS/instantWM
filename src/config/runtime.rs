@@ -11,11 +11,11 @@
 //! the `config_set`/`config_toggle` named actions — run the exact same
 //! validated write.
 //!
-//! **Persistence:** edits made through this module live in the running WM
-//! only — `reload` reloads from disk and discards them.
+//! This module only mutates memory. Persistent IPC commands stage these edits
+//! and commit them through `config::persist` before applying effects.
 
 use crate::bar::BarChange;
-use crate::core_state::CoreState;
+use crate::core_state::{CoreState, EffectiveConfig};
 use crate::types::Monitor;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -33,6 +33,7 @@ pub enum ConfigEffect {
     /// Update shared font metrics before scheduling layout and appearance.
     Fonts,
     Bar(BarChange),
+    Keyboard,
     Input,
     Monitors,
     Cursor,
@@ -51,13 +52,14 @@ pub(crate) enum RuntimeConfigSection {
     Colors,
     Cursor,
     Fonts,
+    Keyboard,
     Input,
     Monitors,
     Focus,
 }
 
 impl RuntimeConfigSection {
-    pub(crate) const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Window,
         Self::Bar,
         Self::Systray,
@@ -67,6 +69,7 @@ impl RuntimeConfigSection {
         Self::Colors,
         Self::Cursor,
         Self::Fonts,
+        Self::Keyboard,
         Self::Input,
         Self::Monitors,
         Self::Focus,
@@ -83,6 +86,7 @@ impl RuntimeConfigSection {
             Self::Colors => "colors",
             Self::Cursor => "cursor",
             Self::Fonts => "fonts",
+            Self::Keyboard => "keyboard",
             Self::Input => "input",
             Self::Monitors => "monitors",
             Self::Focus => "focus",
@@ -115,6 +119,7 @@ impl RuntimeConfigSection {
             Self::Systray => ConfigEffect::Bar(BarChange::Presentation),
             Self::Tags => ConfigEffect::Bar(BarChange::Content),
             Self::Cursor => ConfigEffect::Cursor,
+            Self::Keyboard => ConfigEffect::Keyboard,
             Self::Input => ConfigEffect::Input,
             Self::Monitors if field.ends_with(".tag_slots") => {
                 ConfigEffect::Bar(BarChange::Content)
@@ -142,9 +147,13 @@ fn unknown_field(section: &str, field: &str) -> String {
 
 /// Read a runtime config value by key.
 pub fn get_runtime_field(core: &CoreState, key: &str) -> Result<String, String> {
+    field_value(&core.config, key).map(|v| render_value(&v))
+}
+
+pub(crate) fn field_value(state: &EffectiveConfig, key: &str) -> Result<serde_json::Value, String> {
     let (section_name, rest) = split_key(key)?;
     let section = RuntimeConfigSection::parse(section_name)?;
-    let state = &core.config;
+
     match section {
         RuntimeConfigSection::Window => {
             field_get(&state.window, rest).ok_or_else(|| unknown_field(section.name(), rest))
@@ -176,6 +185,9 @@ pub fn get_runtime_field(core: &CoreState, key: &str) -> Result<String, String> 
         RuntimeConfigSection::Focus => {
             field_get(&state.focus, rest).ok_or_else(|| unknown_field(section.name(), rest))
         }
+        RuntimeConfigSection::Keyboard => {
+            field_get(&state.keyboard, rest).ok_or_else(|| unknown_field(section.name(), rest))
+        }
         RuntimeConfigSection::Input => map_get(&state.input, section.name(), rest),
         RuntimeConfigSection::Monitors => map_get(&state.monitors, section.name(), rest),
     }
@@ -188,9 +200,17 @@ pub fn set_runtime_field(
     key: &str,
     value: String,
 ) -> Result<ConfigEffect, String> {
+    set_field(&mut core.config, key, value)
+}
+
+pub(crate) fn set_field(
+    state: &mut EffectiveConfig,
+    key: &str,
+    value: String,
+) -> Result<ConfigEffect, String> {
     let (section_name, rest) = split_key(key)?;
     let section = RuntimeConfigSection::parse(section_name)?;
-    let state = &mut core.config;
+
     match section {
         RuntimeConfigSection::Window => set_field_from_raw(&state.window, rest, value)
             .and_then(crate::core_state::WindowConfig::validated)
@@ -219,6 +239,17 @@ pub fn set_runtime_field(
             .and_then(crate::core_state::FontConfig::validated)
             .map(|candidate| state.fonts = candidate),
         RuntimeConfigSection::Focus => parse_then_set(&mut state.focus, rest, value),
+        RuntimeConfigSection::Keyboard => {
+            let next = set_field_from_raw(&state.keyboard, rest, value)?;
+            if rest == "layouts"
+                && (next.layouts.is_empty()
+                    || next.layouts.iter().any(|l| l.name.trim().is_empty()))
+            {
+                return Err("expected nonempty keyboard layouts".into());
+            }
+            state.keyboard = next;
+            Ok(())
+        }
         RuntimeConfigSection::Input => {
             map_set(&mut state.input, section.name(), rest, value)?;
             Ok(())
@@ -228,6 +259,44 @@ pub fn set_runtime_field(
         }
     }?;
     Ok(section.effect(rest))
+}
+
+/// Restore only the requested field. A missing device/output entry must
+/// disappear once its last edit is gone, so wildcard matching works again.
+pub(crate) fn inherit_field(
+    next: &mut EffectiveConfig,
+    disk: &EffectiveConfig,
+    key: &str,
+) -> Result<ConfigEffect, String> {
+    let (section, rest) = split_key(key)?;
+    if let Some((id, field)) = rest.rsplit_once('.') {
+        macro_rules! inherit_map_field {
+            ($map:ident,$ty:ty) => {{
+                let default = <$ty>::default();
+                let value = match disk.$map.get(id).and_then(|entry| field_get(entry, field)) {
+                    Some(value) => value,
+                    None => {
+                        field_get(&default, field).ok_or_else(|| unknown_field(section, field))?
+                    }
+                };
+                let effect = set_field(next, key, value.to_string())?;
+                if next.$map.get(id) == Some(&default) {
+                    next.$map.remove(id);
+                }
+                return Ok(effect);
+            }};
+        }
+        match section {
+            "input" => {
+                inherit_map_field!(input, super::config_toml::InputConfig);
+            }
+            "monitors" => {
+                inherit_map_field!(monitors, super::config_toml::MonitorConfig);
+            }
+            _ => {}
+        }
+    }
+    set_field(next, key, field_value(disk, key)?.to_string())
 }
 
 /// Flip a boolean option by key, returning the follow-up work and the new
@@ -240,7 +309,12 @@ pub fn toggle_runtime_field(
     key: &str,
 ) -> Result<(ConfigEffect, String), String> {
     let current = get_runtime_field(core, key)?;
-    let flipped = match current.as_str() {
+    let flipped = flip(key, &current)?;
+    let effect = set_runtime_field(core, key, flipped.to_string())?;
+    Ok((effect, flipped.to_string()))
+}
+pub(crate) fn flip(key: &str, current: &str) -> Result<&'static str, String> {
+    Ok(match current {
         "true" => "false",
         "false" => "true",
         // Input toggles are `ToggleSetting` enums that render as these two
@@ -252,9 +326,7 @@ pub fn toggle_runtime_field(
                 "config toggle only works on boolean options; '{key}' is '{current}'"
             ));
         }
-    };
-    let effect = set_runtime_field(core, key, flipped.to_string())?;
-    Ok((effect, flipped.to_string()))
+    })
 }
 
 /// List runtime config keys and their current values, optionally only those
@@ -319,9 +391,9 @@ fn render_value(v: &serde_json::Value) -> String {
     }
 }
 
-fn field_get<T: Serialize>(obj: &T, field: &str) -> Option<String> {
+fn field_get<T: Serialize>(obj: &T, field: &str) -> Option<serde_json::Value> {
     let v = serde_json::to_value(obj).ok()?;
-    Some(render_value(v.get(field)?))
+    v.get(field).cloned()
 }
 
 /// Return a copy of `obj` with `field` set from a raw user string.
@@ -391,8 +463,8 @@ fn map_get<T: Serialize>(
     map: &HashMap<String, T>,
     section: &str,
     rest: &str,
-) -> Result<String, String> {
-    let Some((id, field)) = rest.split_once('.') else {
+) -> Result<serde_json::Value, String> {
+    let Some((id, field)) = rest.rsplit_once('.') else {
         return Err(format!("{section} key must be '{section}.<name>.<field>'"));
     };
     let Some(cfg) = map.get(id) else {
@@ -408,7 +480,7 @@ fn map_set<T: Serialize + DeserializeOwned + Default>(
     rest: &str,
     raw: String,
 ) -> Result<(), String> {
-    let Some((id, field)) = rest.split_once('.') else {
+    let Some((id, field)) = rest.rsplit_once('.') else {
         return Err(format!("{section} key must be '{section}.<name>.<field>'"));
     };
     let default;
@@ -438,7 +510,7 @@ fn set_monitor_field(
 ) -> Result<(), String> {
     let mut prospective = map.clone();
     map_set(&mut prospective, section, rest, raw)?;
-    if let Some((id, field)) = rest.split_once('.') {
+    if let Some((id, field)) = rest.rsplit_once('.') {
         // Reject values the WM cannot present before committing.
         if let Some(entry) = prospective.get(id) {
             entry.validated(id)?;
@@ -480,6 +552,7 @@ fn collect_section(
         RuntimeConfigSection::Cursor => collect(&config.cursor, prefix, entries),
         RuntimeConfigSection::Fonts => collect(&config.fonts, prefix, entries),
         RuntimeConfigSection::Focus => collect(&config.focus, prefix, entries),
+        RuntimeConfigSection::Keyboard => collect(&config.keyboard, prefix, entries),
         RuntimeConfigSection::Input => {
             for (id, config) in &config.input {
                 collect(config, &format!("{prefix}.{id}"), entries);

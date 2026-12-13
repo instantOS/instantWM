@@ -29,6 +29,7 @@ pub mod hooks;
 pub mod keybind_config;
 pub mod keybindings;
 pub mod keysyms;
+pub(crate) mod persist;
 pub mod rules;
 pub mod runtime;
 

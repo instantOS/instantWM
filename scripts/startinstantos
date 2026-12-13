@@ -59,11 +59,8 @@ wait_for_wm_socket() {
     return 1
 }
 
-# In-place WM restarts skip `ins autostart` (via INSTANTWM_AUTOSTART=0) so a
-# crashing WM does not rerun heavyweight session setup. The settings applied
-# by autostart — keyboard layouts, wallpaper, mouse behaviour, ... — are
-# runtime state of the old WM process though, so reapply just the settings
-# to bring the restarted WM back to the user's configuration.
+# Restarts skip full autostart. The WM reads its preferences from config.toml.
+# Restore remaining INS session state such as wallpaper once IPC is ready.
 reapply_settings() {
     command -v ins >/dev/null 2>&1 || return 0
     wait_for_wm_socket || return 0

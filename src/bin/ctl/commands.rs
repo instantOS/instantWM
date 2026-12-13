@@ -208,6 +208,9 @@ pub enum CommandKind {
 
 #[derive(Debug, Parser)]
 pub struct Cli {
+    /// Save a config, keyboard, mouse or monitor edit in instantwm/config.toml.
+    #[arg(long, global = true)]
+    pub persist: bool,
     #[arg(long)]
     pub ignore_version_mismatches: bool,
     #[arg(long, short = 'j')]

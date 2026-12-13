@@ -11,16 +11,8 @@ pub fn handle_monitor_command(ctx: &mut WmCtx<'_>, cmd: MonitorCommand) -> Respo
         MonitorCommand::Switch { monitor } => switch_monitor(ctx, monitor),
         MonitorCommand::Next { count } => step_monitor(ctx, MonitorDirection::Next, count),
         MonitorCommand::Prev { count } => step_monitor(ctx, MonitorDirection::Prev, count),
-        MonitorCommand::Set {
-            identifier,
-            mut config,
-        } => {
-            if config.mirror.as_deref().is_some_and(|mirror| {
-                mirror.trim().is_empty() || mirror.eq_ignore_ascii_case("none")
-            }) {
-                config.mirror = Some(String::new());
-            }
-            set_monitor_config(ctx, identifier, config)
+        MonitorCommand::Set { identifier, config } => {
+            set_monitor_config(ctx, identifier, config, false)
         }
         MonitorCommand::Modes { identifier } => list_modes(ctx, identifier),
     }
@@ -114,6 +106,9 @@ fn step_monitor(ctx: &mut WmCtx<'_>, direction: MonitorDirection, count: u32) ->
 /// (apply-time sanitization would drop it anyway).
 fn merge_monitor_config(existing: Option<&MonitorConfig>, patch: MonitorConfig) -> MonitorConfig {
     let mut candidate = existing.cloned().unwrap_or_default();
+    if patch.tag_slots.is_some() {
+        candidate.tag_slots = patch.tag_slots;
+    }
     if patch.resolution.is_some() {
         candidate.resolution = patch.resolution;
     }
@@ -163,7 +158,19 @@ fn merge_monitor_config(existing: Option<&MonitorConfig>, patch: MonitorConfig) 
 /// is stored and no apply is queued until both checks pass; fatal findings
 /// about *other* entries are left to degrade at apply time, where
 /// sanitization logs them.
-fn set_monitor_config(ctx: &mut WmCtx<'_>, identifier: String, patch: MonitorConfig) -> Response {
+pub(super) fn set_monitor_config(
+    ctx: &mut WmCtx<'_>,
+    identifier: String,
+    mut patch: MonitorConfig,
+    persist: bool,
+) -> Response {
+    if patch
+        .mirror
+        .as_deref()
+        .is_some_and(|m| m.trim().is_empty() || m.eq_ignore_ascii_case("none"))
+    {
+        patch.mirror = Some(String::new());
+    }
     let core_state = &ctx.core().state;
     let resolved_id = if identifier == "focused" {
         let name = core_state.model.expect_selected_monitor().name.clone();
@@ -179,7 +186,8 @@ fn set_monitor_config(ctx: &mut WmCtx<'_>, identifier: String, patch: MonitorCon
     // The merge consumes the patch; remember whether it declares a mirror,
     // since only that case is connectivity-checked below.
     let declared_mirror = patch.mirror.clone();
-    let candidate = merge_monitor_config(core_state.config.monitors.get(&resolved_id), patch);
+    let candidate =
+        merge_monitor_config(core_state.config.monitors.get(&resolved_id), patch.clone());
 
     let mut prospective = core_state.config.monitors.clone();
     prospective.insert(resolved_id.clone(), candidate.clone());
@@ -209,6 +217,43 @@ fn set_monitor_config(ctx: &mut WmCtx<'_>, identifier: String, patch: MonitorCon
         }
     }
 
+    if persist {
+        let mut fields = serde_json::json!(patch);
+        let mut edits = Vec::new();
+        for (field, v) in fields.as_object_mut().unwrap() {
+            let cleared = match declared_mirror.as_deref() {
+                Some("") => matches!(field.as_str(), "mirror" | "mirror_fit"),
+                Some(_) => matches!(field.as_str(), "position" | "scale"),
+                None => false,
+            };
+            if cleared || !v.is_null() {
+                edits.push((
+                    format!("monitors.{resolved_id}.{field}"),
+                    (!cleared).then(|| v.take()),
+                ));
+            }
+        }
+        if let Err(e) = crate::config::persist::save(ctx.backend_kind(), edits, |disk| {
+            let (_, errors) = MirrorMap::build(&disk.monitors);
+            if let Some(e) = errors
+                .into_iter()
+                .find(|e| e.is_fatal() && e.declaration_key() == resolved_id)
+            {
+                return Err(e.to_string());
+            }
+            if declared_mirror.as_deref() == Some("")
+                && disk
+                    .monitors
+                    .get(&resolved_id)
+                    .is_some_and(|m| m.mirror.is_some())
+            {
+                return Err("cannot clear an inherited mirror".into());
+            }
+            Ok(())
+        }) {
+            return Response::err(e);
+        }
+    }
     ctx.core_mut()
         .state
         .config

@@ -157,3 +157,83 @@ fn startup_and_reload_config_errors_reach_status() {
     let status = status_json(ctl_exe, &display, &socket);
     assert_eq!(status["config_errors"], serde_json::json!([]), "{status}");
 }
+
+#[test]
+#[ignore = "requires a private Xvfb server"]
+fn persistent_cli_edits_survive_process_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    install_default_aliases(&home);
+    let (_server, display) = server(dir.path());
+    for iteration in 0..2 {
+        let socket = dir.path().join(format!("wm-{iteration}.sock"));
+        let _wm = Process(
+            Command::new(env!("CARGO_BIN_EXE_instantwm"))
+                .args(["--backend", "x11"])
+                .env("DISPLAY", &display)
+                .env("HOME", &home)
+                .env("XDG_CONFIG_HOME", home.join(".config"))
+                .env("INSTANTWM_AUTOSTART", "0")
+                .env("INSTANTWM_SOCKET_BIND", &socket)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let send = |args: &[&str]| ctl(env!("CARGO_BIN_EXE_instantwmctl"), &display, &socket, args);
+        wait("WM startup", || {
+            send(&["status"]).status.success().then_some(())
+        });
+        let run = |args: &[&str]| {
+            let out = send(args);
+            assert!(
+                out.status.success(),
+                "{args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        if iteration == 0 {
+            run(&["config", "set", "animations.enabled", "false", "--persist"]);
+            run(&[
+                "mouse",
+                "tap",
+                "disabled",
+                "--identifier",
+                "type:touchpad",
+                "--persist",
+            ]);
+            run(&["keyboard", "set", "us", "de(nodeadkeys)", "--persist"]);
+            run(&["keyboard", "swap-escape", "true", "--persist"]);
+            run(&[
+                "monitor",
+                "set",
+                "screen",
+                "--resolution",
+                "1024x768",
+                "--persist",
+            ]);
+            run(&[
+                "config",
+                "set-many",
+                "--persist",
+                "input.type:pointer.pointer_accel=-0.5",
+                "input.type:pointer.natural_scroll=disabled",
+            ]);
+            run(&["config", "set", "animations.enabled", "true"]);
+            assert_eq!(run(&["config", "get", "animations.enabled"]), "true");
+            run(&["reload"]);
+        }
+        for (key, value) in [
+            ("animations.enabled", "false"),
+            ("input.type:touchpad.tap", "disabled"),
+            ("input.type:pointer.pointer_accel", "-0.5"),
+            ("input.type:pointer.natural_scroll", "disabled"),
+            ("monitors.screen.resolution", "1024x768"),
+            ("keyboard.swapescape", "true"),
+        ] {
+            assert_eq!(run(&["config", "get", key]), value, "{key}");
+        }
+        assert!(run(&["--json", "keyboard", "list"]).contains("nodeadkeys"));
+    }
+}

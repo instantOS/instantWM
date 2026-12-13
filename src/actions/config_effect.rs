@@ -33,6 +33,17 @@ pub(crate) fn apply_config_effect(
             ctx.core_mut().queue_layout_for_all_monitors_urgent();
         }
         ConfigEffect::Bar(change) => ctx.core_mut().bar.invalidate(change),
+        ConfigEffect::Keyboard => {
+            let state = &mut ctx.core_mut().state;
+            let kb = &state.config.keyboard;
+            state.interaction.keyboard_layout.reconfigure(
+                kb.layouts.clone(),
+                kb.options.clone(),
+                kb.model.clone(),
+                kb.swapescape,
+            );
+            crate::keyboard_layout::init_keyboard_layout(ctx);
+        }
         ConfigEffect::Input => ctx.core_mut().work.queue_input_config_apply(),
         ConfigEffect::Monitors => ctx.core_mut().work.queue_monitor_config_apply(),
         ConfigEffect::Cursor => {

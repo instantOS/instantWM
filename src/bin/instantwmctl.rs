@@ -21,6 +21,17 @@ fn main() {
     let (json, ignore_version) = (cli.json, cli.ignore_version_mismatches);
 
     let command = match cli.command.into_ipc() {
+        Ok(cmd) if cli.persist => match cmd {
+            IpcCommand::Config(c) => IpcCommand::PersistConfig(c),
+            IpcCommand::Keyboard(c) => IpcCommand::PersistKeyboard(c),
+            IpcCommand::Input(c) => IpcCommand::PersistInput(c),
+            IpcCommand::Monitor(instantwm::ipc_types::MonitorCommand::Set {
+                identifier,
+                config,
+            }) => IpcCommand::PersistMonitor { identifier, config },
+            _ => exit_with_error("--persist requires a configuration edit"),
+        },
+        Err(_) if cli.persist => exit_with_error("--persist requires a configuration edit"),
         Ok(IpcCommand::UpdateStatus(text)) if text == "-" => {
             return status_from_stdin(ignore_version);
         }

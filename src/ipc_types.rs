@@ -78,7 +78,18 @@ pub enum ConfigCommand {
     /// Get a runtime config value by key (e.g. layout.inner_gap).
     Get { key: String },
     /// Set a runtime config value by key (e.g. layout.inner_gap 12).
-    Set { key: String, value: String },
+    Set {
+        key: String,
+        #[arg(allow_negative_numbers = true)]
+        value: String,
+    },
+    /// Set multiple KEY=VALUE pairs together.
+    SetMany {
+        #[arg(required = true)]
+        assignments: Vec<String>,
+    },
+    /// Remove a main-file value and inherit its base value (requires --persist).
+    Unset { key: String },
     /// Flip a boolean runtime config value by key (e.g. window.decor_hints).
     /// Returns the new value.
     Toggle { key: String },
@@ -404,6 +415,13 @@ pub enum IpcCommand {
     ///
     /// Each entry is a single key + modifier combo, not a multi-key chord.
     ListKeybinds,
+    PersistConfig(ConfigCommand),
+    PersistMonitor {
+        identifier: String,
+        config: MonitorConfig,
+    },
+    PersistKeyboard(KeyboardCommand),
+    PersistInput(InputCommand),
 }
 
 #[derive(Debug, Clone, Decode, Encode, serde::Serialize, serde::Deserialize)]

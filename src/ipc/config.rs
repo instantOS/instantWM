@@ -6,9 +6,6 @@
 //! the returned [`crate::config::runtime::ConfigEffect`] with a borrowed
 //! [`WmCtx`].
 //!
-//! **Persistence:** edits made through this command live in the running
-//! WM only — `reload` reloads from disk and discards them.
-
 use crate::config::runtime;
 use crate::contexts::WmCtx;
 use crate::ipc_types::{ConfigCommand, Response};
@@ -19,24 +16,10 @@ pub fn handle_config_command(ctx: &mut WmCtx<'_>, cmd: ConfigCommand) -> Respons
             Ok(value) => Response::ConfigValue(value),
             Err(error) => Response::err(error),
         },
-        ConfigCommand::Set { key, value } => {
-            match runtime::set_runtime_field(&mut ctx.core_mut().state, &key, value) {
-                Ok(effect) => {
-                    crate::actions::apply_config_effect(ctx, effect);
-                    Response::ok()
-                }
-                Err(error) => Response::err(error),
-            }
-        }
-        ConfigCommand::Toggle { key } => {
-            match runtime::toggle_runtime_field(&mut ctx.core_mut().state, &key) {
-                Ok((effect, value)) => {
-                    crate::actions::apply_config_effect(ctx, effect);
-                    Response::ConfigValue(value)
-                }
-                Err(error) => Response::err(error),
-            }
-        }
+        cmd @ (ConfigCommand::Set { .. }
+        | ConfigCommand::SetMany { .. }
+        | ConfigCommand::Toggle { .. }
+        | ConfigCommand::Unset { .. }) => edit(ctx, cmd, false),
         ConfigCommand::List { prefix } => {
             match runtime::list_runtime_fields(&ctx.core().state, prefix.as_deref()) {
                 Ok(entries) => Response::ConfigList(entries),
@@ -44,6 +27,75 @@ pub fn handle_config_command(ctx: &mut WmCtx<'_>, cmd: ConfigCommand) -> Respons
             }
         }
     }
+}
+
+pub(super) fn edit(ctx: &mut WmCtx<'_>, cmd: ConfigCommand, persist: bool) -> Response {
+    try_edit(ctx, cmd, persist).unwrap_or_else(Response::err)
+}
+
+fn try_edit(ctx: &mut WmCtx<'_>, cmd: ConfigCommand, persist: bool) -> Result<Response, String> {
+    use crate::config::persist::save;
+    let mut next = ctx.core().state.config.clone();
+    let mut response = Response::ok();
+    let changes = match cmd {
+        ConfigCommand::Set { key, value } => vec![(key, value)],
+        ConfigCommand::SetMany { assignments } => assignments
+            .into_iter()
+            .map(|pair| {
+                let (k, v) = pair.split_once('=').ok_or("expected KEY=VALUE")?;
+                Ok((k.to_owned(), v.to_owned()))
+            })
+            .collect::<Result<Vec<_>, String>>()?,
+        ConfigCommand::Toggle { key } => {
+            let current = runtime::get_runtime_field(&ctx.core().state, &key)?;
+            let value = runtime::flip(&key, &current)?.to_owned();
+            response = Response::ConfigValue(value.clone());
+            vec![(key, value)]
+        }
+        ConfigCommand::Unset { key } => {
+            if !persist {
+                return Err("config unset requires --persist".into());
+            }
+            let effect = save(ctx.backend_kind(), vec![(key.clone(), None)], |disk| {
+                runtime::inherit_field(&mut next, disk, &key)
+            })?;
+            ctx.core_mut().state.config = next;
+            crate::actions::apply_config_effect(ctx, effect);
+            return Ok(response);
+        }
+        _ => return Err("--persist requires a configuration edit".into()),
+    };
+    let mut effects = Vec::new();
+    let mut edits = Vec::new();
+    for (key, value) in changes {
+        let effect = runtime::set_field(&mut next, &key, value)?;
+        if !effects.contains(&effect) {
+            effects.push(effect);
+        }
+        if persist {
+            let value = runtime::field_value(&next, &key)?;
+            if value.is_null() {
+                return Err("use config unset --persist to remove a value".into());
+            }
+            edits.push((key, Some(value)));
+        }
+    }
+    if persist {
+        let expected = edits.clone();
+        save(ctx.backend_kind(), edits, |disk| {
+            for (key, value) in expected {
+                if Some(runtime::field_value(disk, &key)?) != value {
+                    return Err(format!("saved value for {key} would differ after reload"));
+                }
+            }
+            Ok(())
+        })?;
+    }
+    ctx.core_mut().state.config = next;
+    for effect in effects {
+        crate::actions::apply_config_effect(ctx, effect);
+    }
+    Ok(response)
 }
 
 #[cfg(test)]
@@ -56,6 +108,137 @@ mod tests {
 
     fn test_wm() -> Wm {
         Wm::new(crate::backend::WaylandBackendData::default())
+    }
+
+    // Spawn a fresh process so the real loader, edit and reload paths share a
+    // private XDG_CONFIG_HOME without changing the environment of other tests.
+    #[test]
+    fn persistent_edits_survive_reload() {
+        use std::{fs, process::Command};
+        if std::env::var_os("IWM_PRIVATE_EDIT_TEST").is_none() {
+            let dir = tempfile::tempdir().unwrap();
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "ipc::config::tests::persistent_edits_survive_reload",
+                ])
+                .env("XDG_CONFIG_HOME", dir.path())
+                .env("IWM_PRIVATE_EDIT_TEST", "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let dir = dirs::config_dir().unwrap().join("instantwm");
+        fs::create_dir_all(&dir).unwrap();
+        let base = "[animations]\nenabled = false\n[keyboard]\nlayouts=[{name='us'}]\n";
+        fs::write(dir.join("base.toml"), base).unwrap();
+        let path = dir.join("config.toml");
+        let target = dir.join("dotfile");
+        fs::write(
+            &target,
+            "# my settings\nincludes = [{file='base.toml'}]\n[layout]\ninner_gap = 4 # spacing\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        let mut wm = test_wm();
+        wm.with_ctx(|ctx| {
+            crate::reload::reload_config(ctx).unwrap();
+            assert!(matches!(do_set(ctx, "layout.inner_gap", "8"), Response::Ok));
+            let run = |ctx: &mut WmCtx<'_>, cmd| {
+                super::super::handle_command(ctx, crate::ipc_types::IpcCommand::PersistConfig(cmd))
+            };
+            assert!(matches!(
+                run(
+                    ctx,
+                    ConfigCommand::Toggle {
+                        key: "animations.enabled".into()
+                    }
+                ),
+                Response::ConfigValue(_)
+            ));
+            assert!(
+                fs::read_to_string(&path)
+                    .unwrap()
+                    .contains("inner_gap = 4 # spacing")
+            );
+            let result = run(
+                ctx,
+                ConfigCommand::SetMany {
+                    assignments: vec![
+                        "layout.inner_gap=9".into(),
+                        "input.mouse.1.tap=disabled".into(),
+                        "keyboard.layouts=[{\"name\":\"de\"}]".into(),
+                    ],
+                },
+            );
+            assert!(matches!(result, Response::Ok), "{result:?}");
+            let text = fs::read_to_string(&path).unwrap();
+            assert!(
+                path.is_symlink()
+                    && text.starts_with("# my settings")
+                    && text.contains("inner_gap = 9 # spacing"),
+                "{text}"
+            );
+            crate::reload::reload_config(ctx).unwrap();
+            for (key, value) in [
+                ("layout.inner_gap", "9"),
+                ("animations.enabled", "true"),
+                ("input.mouse.1.tap", "disabled"),
+            ] {
+                assert_eq!(
+                    runtime::get_runtime_field(&ctx.core().state, key).unwrap(),
+                    value
+                );
+            }
+            assert_eq!(
+                ctx.core().state.interaction.keyboard_layout.layouts.len(),
+                1
+            );
+            assert_eq!(
+                ctx.core().state.interaction.keyboard_layout.layouts[0].name,
+                "de"
+            );
+            // A field the entry never had is already at its default: unsetting
+            // it must succeed without disturbing its siblings.
+            assert!(matches!(
+                run(
+                    ctx,
+                    ConfigCommand::Unset {
+                        key: "input.mouse.1.natural_scroll".into()
+                    }
+                ),
+                Response::Ok
+            ));
+            assert_eq!(
+                runtime::get_runtime_field(&ctx.core().state, "input.mouse.1.tap").unwrap(),
+                "disabled"
+            );
+            assert!(matches!(
+                run(
+                    ctx,
+                    ConfigCommand::Unset {
+                        key: "animations.enabled".into()
+                    }
+                ),
+                Response::Ok
+            ));
+            assert!(!ctx.core().state.config.animations.enabled);
+            assert_eq!(fs::read_to_string(dir.join("base.toml")).unwrap(), base);
+            fs::write(&path, "[broken").unwrap();
+            assert!(matches!(
+                run(
+                    ctx,
+                    ConfigCommand::Set {
+                        key: "layout.inner_gap".into(),
+                        value: "12".into()
+                    }
+                ),
+                Response::Err(_)
+            ));
+            assert_eq!(ctx.core().state.config.layout.inner_gap, 9);
+            assert_eq!(fs::read_to_string(&path).unwrap(), "[broken");
+        });
     }
 
     fn do_get(ctx: &mut WmCtx<'_>, key: &str) -> Response {

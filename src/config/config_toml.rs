@@ -572,7 +572,7 @@ impl Default for CursorConfig {
 ///
 /// Doubles as the `instantwmctl monitor set` patch: `None` fields keep the
 /// current value.
-#[derive(Debug, Deserialize, Clone, Serialize, Default, Encode, Decode, clap::Args)]
+#[derive(PartialEq, Debug, Deserialize, Clone, Serialize, Default, Encode, Decode, clap::Args)]
 #[serde(default, deny_unknown_fields)]
 pub struct MonitorConfig {
     /// Resolution in "WIDTHxHEIGHT" format (e.g., "1920x1080").
@@ -733,7 +733,7 @@ pub enum AccelProfile {
 /// Input configuration from the TOML `[input]` section.
 /// Allows per-device or type-based (like `type:touchpad`) configuration
 /// similar to Sway.
-#[derive(Debug, Deserialize, Clone, Serialize)]
+#[derive(PartialEq, Debug, Deserialize, Clone, Serialize)]
 #[serde(default)]
 pub struct InputConfig {
     pub tap: Option<ToggleSetting>,
@@ -911,20 +911,20 @@ impl TagsConfig {
 /// several files and may select a theme — and the single merged [`UserConfig`]
 /// value the rest of the window manager sees.
 pub fn load_config_file() -> Result<UserConfig, String> {
-    let path = match dirs::config_dir() {
-        Some(dir) => dir.join("instantwm").join("config.toml"),
-        None => return Ok(UserConfig::default()),
-    };
-
-    if !path.exists() {
+    let Some(path) = dirs::config_dir().map(|d| d.join("instantwm/config.toml")) else {
         return Ok(UserConfig::default());
-    }
-
-    let mut state = IncludeState::default();
-    let merged = load_and_merge_config(&path, &mut state)?;
+    };
+    let merged = explicit_settings(&path)?;
     resolve_theme_colors(merged)?
         .try_into::<UserConfig>()
         .map_err(|error| format!("config parse error in {}: {error}", path.display()))
+}
+
+pub(crate) fn explicit_settings(path: &Path) -> Result<toml::Value, String> {
+    if !path.try_exists().map_err(|e| e.to_string())? {
+        return Ok(toml::Value::Table(Default::default()));
+    }
+    load_and_merge_config(path, &mut IncludeState::default())
 }
 
 fn resolve_theme_colors(mut config: toml::Value) -> Result<toml::Value, String> {
@@ -1032,7 +1032,7 @@ struct IncludeState {
 ///
 /// Included files form the base and this file is merged over them, so a value
 /// written in the including file always wins. Later includes are merged over
-/// earlier ones, and arrays accumulate rather than replace, which is what makes
+/// earlier ones, and arrays except keyboard layouts accumulate, which is what makes
 /// splitting a config across files compose the way it reads.
 fn load_and_merge_config(path: &Path, state: &mut IncludeState) -> Result<toml::Value, String> {
     let canonical_path = path.canonicalize().map_err(|error| {
@@ -1059,7 +1059,24 @@ fn load_and_merge_config(path: &Path, state: &mut IncludeState) -> Result<toml::
     let contents = fs::read_to_string(path)
         .map_err(|error| format!("could not read config file {}: {error}", path.display()))?;
 
-    let mut value: toml::Value = toml::from_str(&contents)
+    merge_contents(path, state, canonical_path, &contents)
+}
+
+pub(super) fn parse_edit(path: &Path, contents: &str) -> Result<UserConfig, String> {
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let merged = merge_contents(path, &mut IncludeState::default(), canonical, contents)?;
+    resolve_theme_colors(merged)?
+        .try_into::<UserConfig>()
+        .map_err(|e| e.to_string())
+}
+
+fn merge_contents(
+    path: &Path,
+    state: &mut IncludeState,
+    canonical_path: PathBuf,
+    contents: &str,
+) -> Result<toml::Value, String> {
+    let mut value: toml::Value = toml::from_str(contents)
         .map_err(|error| format!("config parse error in {}: {error}", path.display()))?;
 
     // Taken, not copied: `includes` is consumed here, which is what keeps it
@@ -1130,6 +1147,15 @@ fn describe_include_chain(state: &IncludeState, repeated: &Path) -> String {
 }
 
 fn merge_toml_values(base: &mut toml::Value, over: toml::Value) {
+    // A keyboard layout list is one ordered preference, unlike additive bindings.
+    if over
+        .get("keyboard")
+        .and_then(|k| k.get("layouts"))
+        .is_some()
+        && let Some(kb) = base.get_mut("keyboard").and_then(toml::Value::as_table_mut)
+    {
+        kb.remove("layouts");
+    }
     match (base, over) {
         (toml::Value::Table(base_table), toml::Value::Table(over_table)) => {
             for (key, value) in over_table {

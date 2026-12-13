@@ -1,20 +1,11 @@
-use crate::config::config_toml::InputConfig;
 use crate::contexts::WmCtx;
 use crate::ipc_types::{InputCommand, Response};
-use std::collections::HashMap;
-
-fn input_config_mut(
-    inputs: &mut HashMap<String, InputConfig>,
-    identifier: Option<String>,
-) -> &mut InputConfig {
-    inputs
-        .entry(identifier.unwrap_or_else(|| "*".into()))
-        .or_default()
-}
-
-pub fn handle_input_command(ctx: &mut WmCtx<'_>, cmd: InputCommand) -> Response {
-    let inputs = &mut ctx.core_mut().state.config.input;
-    match cmd {
+pub fn handle_input_command(ctx: &mut WmCtx<'_>, cmd: InputCommand, persist: bool) -> Response {
+    let inputs = &ctx.core().state.config.input;
+    if persist && matches!(cmd, InputCommand::List { .. } | InputCommand::Devices) {
+        return Response::err("--persist requires a mouse edit");
+    }
+    let (id, field, value) = match cmd {
         InputCommand::List { identifier } => {
             let mut entries: Vec<(String, &crate::config::config_toml::InputConfig)> =
                 match &identifier {
@@ -57,28 +48,41 @@ pub fn handle_input_command(ctx: &mut WmCtx<'_>, cmd: InputCommand) -> Response 
             }
             return Response::Message(devices.join("\n"));
         }
-        InputCommand::PointerAccel { identifier, value } => {
-            input_config_mut(inputs, identifier).pointer_accel = Some(value.clamp(-1.0, 1.0));
-        }
+        InputCommand::PointerAccel { identifier, value } if value.is_finite() => (
+            identifier,
+            "pointer_accel",
+            value.clamp(-1., 1.).to_string(),
+        ),
         InputCommand::AccelProfile {
             identifier,
             profile,
-        } => {
-            input_config_mut(inputs, identifier).accel_profile = Some(profile);
-        }
+        } => (
+            identifier,
+            "accel_profile",
+            serde_json::json!(profile).to_string(),
+        ),
         InputCommand::Tap { identifier, state } => {
-            input_config_mut(inputs, identifier).tap = Some(state);
+            (identifier, "tap", serde_json::json!(state).to_string())
         }
-        InputCommand::NaturalScroll { identifier, state } => {
-            input_config_mut(inputs, identifier).natural_scroll = Some(state);
+        InputCommand::NaturalScroll { identifier, state } => (
+            identifier,
+            "natural_scroll",
+            serde_json::json!(state).to_string(),
+        ),
+        InputCommand::LeftHanded { identifier, state } => (
+            identifier,
+            "left_handed",
+            serde_json::json!(state).to_string(),
+        ),
+        InputCommand::ScrollFactor { identifier, value } if value.is_finite() => {
+            (identifier, "scroll_factor", value.to_string())
         }
-        InputCommand::ScrollFactor { identifier, value } => {
-            input_config_mut(inputs, identifier).scroll_factor = Some(value);
-        }
-        InputCommand::LeftHanded { identifier, state } => {
-            input_config_mut(inputs, identifier).left_handed = Some(state);
-        }
-    }
-    ctx.core_mut().work.queue_input_config_apply();
-    Response::ok()
+        _ => return Response::err("expected a finite number"),
+    };
+    let key = format!("input.{}.{field}", id.as_deref().unwrap_or("*"));
+    super::config::edit(
+        ctx,
+        crate::ipc_types::ConfigCommand::Set { key, value },
+        persist,
+    )
 }

@@ -5,17 +5,12 @@
 //! TOML config under `[keyboard]` and can be switched at runtime via
 //! keybindings or IPC.
 //!
-//! Every layout operation here needs the backend, because changing the active
-//! layout means installing a keymap, and that is a backend call. All of them
-//! therefore take `WmCtx` rather than `&mut CoreState`:
-//! `set_keyboard_layout_by_name`, `cycle_keyboard_layout`,
-//! `set_keyboard_layouts`, `set_swapescape`, `init_keyboard_layout`,
-//! `add_keyboard_layout` and `remove_keyboard_layout` all route through
-//! `set_keyboard_layout`, which reaches `WmCtx::apply_keyboard_layout`. There is
-//! no function in this module that takes a `WmCtx` it does not need.
+//! Configuration edits update the layout list through the shared configuration
+//! effect. Switching the active layout remains a session operation.
 //! Installed-layout discovery is a client-local command.
 
 use crate::contexts::WmCtx;
+#[cfg(test)]
 use crate::types::KeyboardLayout;
 use crate::types::input::StackDirection;
 #[cfg(test)]
@@ -101,31 +96,6 @@ pub fn cycle_keyboard_layout(ctx: &mut WmCtx, direction: StackDirection) {
     set_keyboard_layout(ctx, next);
 }
 
-/// Replace the configured keyboard layouts at runtime.
-///
-/// This allows IPC clients to reconfigure layouts without editing the TOML file.
-///
-/// Takes `ctx` because re-applying the layout is a backend operation; it is not
-/// core-state-only and must not be narrowed to `&mut CoreState`.
-pub fn set_keyboard_layouts(ctx: &mut WmCtx, layouts: Vec<KeyboardLayout>) {
-    ctx.core_mut()
-        .state
-        .interaction
-        .keyboard_layout
-        .reset_layouts(layouts);
-    if !ctx.core().state.interaction.keyboard_layout.is_empty() {
-        set_keyboard_layout(ctx, 0);
-    }
-}
-
-pub fn set_swapescape(ctx: &mut WmCtx, enabled: bool) {
-    let current = ctx.core().state.interaction.keyboard_layout.current;
-    ctx.core_mut().state.interaction.keyboard_layout.swap_escape = enabled;
-    if !ctx.core().state.interaction.keyboard_layout.is_empty() {
-        set_keyboard_layout(ctx, current);
-    }
-}
-
 /// Apply the active keyboard layout (called during startup and reload).
 ///
 /// Re-applying the active entry rather than index zero lets a reload pick up
@@ -136,72 +106,6 @@ pub fn init_keyboard_layout(ctx: &mut WmCtx) {
     if !ctx.core().state.interaction.keyboard_layout.is_empty() {
         set_keyboard_layout(ctx, current);
     }
-}
-
-/// Add a keyboard layout to the active list.
-///
-/// If the layout already exists, returns an error.
-/// Switches to the newly added layout.
-///
-/// These stay free functions taking `WmCtx` rather than moving onto a
-/// `KeyboardLayoutManager`. The state half already has a home in
-/// `KeyboardLayoutState`; what is left is the apply half, and that genuinely
-/// needs the backend, so a wrapper type would add indirection without removing
-/// the dependency.
-pub fn add_keyboard_layout(ctx: &mut WmCtx, layout: KeyboardLayout) -> Result<(), String> {
-    let new_index = ctx
-        .core_mut()
-        .state
-        .interaction
-        .keyboard_layout
-        .add_layout(layout)?;
-
-    // Switch to the new layout
-    set_keyboard_layout(ctx, new_index);
-    Ok(())
-}
-
-/// Remove a keyboard layout from the active list.
-///
-/// The `layout` argument can be:
-/// - A layout name (e.g., "de")
-/// - An index prefixed with # (e.g., "#1")
-///
-/// Returns an error if the layout doesn't exist or if it's the last layout.
-pub fn remove_keyboard_layout(ctx: &mut WmCtx, layout: &str) -> Result<(), String> {
-    let state = &ctx.core().state.interaction.keyboard_layout;
-
-    // Parse the layout argument
-    let index = if let Some(stripped) = layout.strip_prefix('#') {
-        // Index format: #1, #2, etc.
-        let idx = stripped
-            .parse::<usize>()
-            .map_err(|_| format!("invalid index '{}'", layout))?;
-        // Convert to 0-based
-        if idx == 0 || idx > state.layouts.len() {
-            return Err(format!(
-                "index {} out of range (1-{})",
-                idx,
-                state.layouts.len()
-            ));
-        }
-        Some(idx - 1)
-    } else {
-        // Name format: find by name
-        state.layouts.iter().position(|l| l.name == layout)
-    };
-
-    let index = index.ok_or_else(|| format!("layout '{}' not found", layout))?;
-
-    ctx.core_mut()
-        .state
-        .interaction
-        .keyboard_layout
-        .remove_layout(index)?;
-
-    let current = ctx.core().state.interaction.keyboard_layout.current;
-    set_keyboard_layout(ctx, current);
-    Ok(())
 }
 
 #[cfg(test)]

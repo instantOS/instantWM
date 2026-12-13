@@ -326,7 +326,13 @@ fn handle_command(ctx: &mut WmCtx<'_>, cmd: IpcCommand) -> Response {
         IpcCommand::Tag(cmd) => tag::handle_tag_command(ctx, cmd),
         IpcCommand::Scratchpad(cmd) => scratchpad::handle_scratchpad_command(ctx, cmd),
         IpcCommand::Keyboard(cmd) => keyboard::handle_keyboard_command(ctx, cmd),
-        IpcCommand::Input(cmd) => input::handle_input_command(ctx, cmd),
+        IpcCommand::Input(cmd) => input::handle_input_command(ctx, cmd, false),
+        IpcCommand::PersistInput(cmd) => input::handle_input_command(ctx, cmd, true),
+        IpcCommand::PersistKeyboard(cmd) => keyboard::edit(ctx, cmd, true),
+        IpcCommand::PersistConfig(cmd) => config::edit(ctx, cmd, true),
+        IpcCommand::PersistMonitor { identifier, config } => {
+            monitor::set_monitor_config(ctx, identifier, config, true)
+        }
         IpcCommand::LayoutList => layout::list_layouts(&ctx.core().state.model),
         IpcCommand::LayoutStatus => layout::layout_status(&ctx.core().state.model),
         IpcCommand::ListKeybinds => keybinds::list_keybinds(&ctx.core().state.config.bindings),
@@ -354,7 +360,9 @@ fn ipc_overview_exit(cmd: &IpcCommand) -> Option<crate::overview::ExitMode> {
     use crate::overview::ExitMode::{RestorePrevious, ToSelectedWindow};
 
     match cmd {
-        IpcCommand::Monitor(MonitorCommand::Set { .. }) => Some(RestorePrevious),
+        IpcCommand::PersistMonitor { .. } | IpcCommand::Monitor(MonitorCommand::Set { .. }) => {
+            Some(RestorePrevious)
+        }
         IpcCommand::Window(
             WindowCommand::Resize { .. }
             | WindowCommand::Close { window_id: None }
@@ -390,6 +398,9 @@ fn ipc_overview_exit(cmd: &IpcCommand) -> Option<crate::overview::ExitMode> {
                 window_id: Some(_), ..
             },
         )
+        | IpcCommand::PersistInput(_)
+        | IpcCommand::PersistKeyboard(_)
+        | IpcCommand::PersistConfig(_)
         | IpcCommand::Keyboard(_)
         | IpcCommand::Tag(_)
         | IpcCommand::Window(
