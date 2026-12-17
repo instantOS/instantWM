@@ -292,6 +292,7 @@ fn stop(state: &mut WaylandState, generation: u64, failed: bool) {
         state.cleanup_xwayland_windows(id);
     }
     state.native.xwm = None;
+    state.native.reset_x11_property_query();
     // DISPLAY describes the session socket, not the currently running process.
     if failed {
         session.failures = session.failures.saturating_add(1);

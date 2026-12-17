@@ -10,11 +10,11 @@ fn toggle_mode_name(current: &ActiveWmMode, name: &str) -> ActiveWmMode {
     }
 }
 
-pub fn toggle_sticky(core: &mut crate::core_state::WmCore, win: WindowId) {
-    let Some(monitor_id) = core.state.model.monitor_of_client(win) else {
+pub fn toggle_sticky(ctx: &mut WmCtx, win: WindowId) {
+    let Some(monitor_id) = ctx.core().state.model.monitor_of_client(win) else {
         return;
     };
-    if let Some(client) = core.state.model.client_mut(win) {
+    if let Some(client) = ctx.core_mut().state.model.client_mut(win) {
         if client.is_scratchpad() {
             return;
         }
@@ -22,7 +22,8 @@ pub fn toggle_sticky(core: &mut crate::core_state::WmCore, win: WindowId) {
     } else {
         return;
     }
-    core.queue_layout_for_monitor_urgent(monitor_id);
+    ctx.sync_client_tag_props(win);
+    ctx.core_mut().queue_layout_for_monitor_urgent(monitor_id);
 }
 
 pub fn toggle_locked(ctx: &mut WmCtx, win: WindowId) {

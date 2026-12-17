@@ -1,17 +1,152 @@
 use smithay::{
     utils::SERIAL_COUNTER,
     wayland::selection::SelectionTarget,
-    xwayland::{X11Surface, XwmHandler, xwm::WmWindowProperty},
+    xwayland::{
+        X11Surface, XwmHandler,
+        xwm::{SpaceAssignment, WmWindowProperty},
+    },
 };
 use std::os::unix::io::OwnedFd;
 
+use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+
+use crate::core_state::CoreState;
 use crate::types::{ResizeDirection, WindowId};
 
 use super::{
     focus::KeyboardFocusTarget,
-    state::{WaylandState, WindowIdMarker},
+    state::{WaylandNativeState, WaylandState, WindowIdMarker},
     window::{WindowType, is_unmanaged_x11_overlay},
 };
+
+/// Lazy X11 connection to the session's XWayland server, used only for
+/// property queries Smithay's `X11Surface` API cannot answer.
+pub(crate) struct X11PropertyQuery {
+    display: u32,
+    net_wm_desktop: u32,
+    conn: x11rb::rust_connection::RustConnection,
+}
+
+fn open_x11_property_query(display: u32) -> Option<X11PropertyQuery> {
+    let (conn, _) = x11rb::connect(Some(&format!(":{display}"))).ok()?;
+    let net_wm_desktop = conn
+        .intern_atom(false, b"_NET_WM_DESKTOP")
+        .ok()?
+        .reply()
+        .ok()?
+        .atom;
+    Some(X11PropertyQuery {
+        display,
+        net_wm_desktop,
+        conn,
+    })
+}
+
+impl WaylandNativeState {
+    /// Close the cached XWayland property connection (for example on server
+    /// shutdown); the next query reopens it against the replacement server.
+    pub(crate) fn reset_x11_property_query(&mut self) {
+        self.x11_property_query = None;
+    }
+
+    /// Whether the client explicitly set `_NET_WM_DESKTOP` before mapping.
+    ///
+    /// Smithay's `X11Surface::space_assignment()` reports `Single(0)` both when
+    /// the property is absent and when the client requested desktop 0. Query
+    /// the raw property so an absent hint leaves normal placement untouched.
+    pub(crate) fn has_explicit_net_wm_desktop(&mut self, window_id: u32) -> bool {
+        let Some(display) = self.xdisplay else {
+            return false;
+        };
+        if self
+            .x11_property_query
+            .as_ref()
+            .is_none_or(|query| query.display != display)
+        {
+            self.x11_property_query = open_x11_property_query(display);
+            if self.x11_property_query.is_none() {
+                static WARNED: std::sync::Once = std::sync::Once::new();
+                WARNED.call_once(|| {
+                    log::warn!(
+                        "could not query _NET_WM_DESKTOP on Xwayland display :{display}; treating desktop 0 hints as unset"
+                    );
+                });
+            }
+        }
+        let result: Result<bool, ()> = match self.x11_property_query.as_ref() {
+            Some(query) => (|| {
+                let cookie = query
+                    .conn
+                    .get_property(
+                        false,
+                        window_id,
+                        query.net_wm_desktop,
+                        AtomEnum::CARDINAL,
+                        0,
+                        1,
+                    )
+                    .map_err(|_| ())?;
+                let reply = cookie.reply().map_err(|_| ())?;
+                Ok(reply.type_ != x11rb::NONE
+                    && reply
+                        .value32()
+                        .is_some_and(|mut values| values.next().is_some()))
+            })(),
+            None => Err(()),
+        };
+        match result {
+            Ok(present) => present,
+            Err(()) => {
+                self.x11_property_query = None;
+                false
+            }
+        }
+    }
+
+    /// Mirror `win`'s model tag placement into its XWayland `_NET_WM_DESKTOP`.
+    ///
+    /// Sticky and scratchpad windows appear on every desktop (`u32::MAX`), as
+    /// in the native X11 backend.
+    pub(crate) fn sync_space_assignment(&self, core_state: &CoreState, win: WindowId) {
+        let Some(view) = core_state.model.client_view(win) else {
+            return;
+        };
+        let Some(surface) = self
+            .window_index
+            .get(&win)
+            .and_then(|window| window.x11_surface())
+        else {
+            return;
+        };
+        let assignment = if view.client.is_sticky || view.client.is_scratchpad() {
+            SpaceAssignment::All
+        } else {
+            SpaceAssignment::Single(crate::backend::x11::properties::ewmh_desktop(
+                core_state,
+                view.monitor,
+                view.client,
+            ))
+        };
+        if let Err(error) = surface.set_space_assignment(assignment) {
+            log::debug!("failed to mirror _NET_WM_DESKTOP for {win:?}: {error}");
+        }
+    }
+
+    /// Refresh `_NET_WM_DESKTOP` on every managed XWayland window.
+    ///
+    /// Desktop numbers are derived from monitor order and tag count, so monitor
+    /// or tag topology changes can renumber existing windows.
+    pub(crate) fn sync_all_space_assignments(&self, core_state: &CoreState) {
+        let windows: Vec<WindowId> = self
+            .window_index
+            .iter()
+            .filter_map(|(&win, window)| window.x11_surface().map(|_| win))
+            .collect();
+        for win in windows {
+            self.sync_space_assignment(core_state, win);
+        }
+    }
+}
 
 /// Focus an overlay window if it's a launcher (dmenu, instantmenu).
 ///
@@ -108,6 +243,82 @@ pub(super) fn trigger_pointer_focus_update(state: &mut WaylandState) {
                 time: smithay::backend::input::InputTime::now(),
             },
         ));
+}
+
+/// Apply an EWMH `_NET_WM_DESKTOP` request to the model.
+///
+/// Mirrors the native X11 backend's `handle_wm_desktop`: `All` makes ordinary
+/// windows sticky, and `Single` moves ordinary windows to the resolved
+/// monitor/tag or restores a scratchpad there.
+pub(crate) fn apply_space_assignment_request(
+    ctx: &mut crate::contexts::WmCtx,
+    win: WindowId,
+    assignment: SpaceAssignment,
+) {
+    let Some(view) = ctx.core().state.model.client_view(win) else {
+        return;
+    };
+    let is_scratchpad = view.client.is_scratchpad();
+    let previous_monitor = view.monitor.id();
+
+    match assignment {
+        SpaceAssignment::All => {
+            if !is_scratchpad {
+                let Some(client) = ctx.core_mut().state.model.client_mut(win) else {
+                    return;
+                };
+                client.is_sticky = true;
+                ctx.sync_client_tag_props(win);
+                ctx.core_mut().queue_layout_for_all_monitors_urgent();
+            } else {
+                ctx.sync_client_tag_props(win);
+            }
+        }
+        SpaceAssignment::Single(desktop) => {
+            let Some((target_monitor, tag_index)) =
+                crate::backend::x11::properties::monitor_tag_for_desktop(
+                    &ctx.core().state.model,
+                    desktop,
+                )
+            else {
+                return;
+            };
+            let Some(target_tags) = crate::types::TagMask::single(tag_index) else {
+                return;
+            };
+
+            if is_scratchpad {
+                let _ = crate::floating::scratchpad::scratchpad_restore_window(
+                    ctx,
+                    win,
+                    Some((target_monitor, target_tags)),
+                );
+                return;
+            }
+
+            let previous_focus = ctx.core().state.model.selected_win();
+            let reassigned = ctx.core_mut().mutate_selection(|model| {
+                let Some(client) = model.client_mut(win) else {
+                    return false;
+                };
+                client.is_sticky = false;
+                client.set_tag_mask(target_tags);
+                model.reassign_client_monitor(win, target_monitor)
+            });
+            if !reassigned {
+                return;
+            }
+
+            ctx.sync_client_tag_props(win);
+            crate::focus::refresh_focus_after_selection(ctx, previous_focus, None);
+            if previous_monitor == target_monitor {
+                ctx.core_mut()
+                    .queue_layout_for_monitor_urgent(target_monitor);
+            } else {
+                ctx.core_mut().queue_layout_for_all_monitors_urgent();
+            }
+        }
+    }
 }
 
 fn sync_surface_metadata(
@@ -670,6 +881,19 @@ impl XwmHandler for WaylandState {
         }
     }
 
+    fn space_assignment_request(
+        &mut self,
+        _xwm: smithay::xwayland::xwm::XwmId,
+        window: smithay::xwayland::X11Surface,
+        assignment: SpaceAssignment,
+    ) {
+        let Some(win) = self.native.window_id_for_x11_surface(&window) else {
+            return;
+        };
+        let mut ctx = self.ctx();
+        apply_space_assignment_request(&mut ctx, win, assignment);
+    }
+
     fn allow_selection_access(
         &mut self,
         _xwm: smithay::xwayland::xwm::XwmId,
@@ -785,5 +1009,130 @@ impl WaylandState {
         for target in [SelectionTarget::Clipboard, SelectionTarget::Primary] {
             XwmHandler::cleared_selection(self, id, target);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply_space_assignment_request;
+    use crate::test_support::{MonitorBuilder, TestWm as Wm, add_client, add_selected_client};
+    use crate::types::{Client, MonitorId, Rect, TagMask, WindowId};
+    use smithay::xwayland::xwm::SpaceAssignment;
+
+    /// Two monitors with three tags each: left owns desktops 0..=2, right 3..=5.
+    fn two_monitor_wm() -> (Wm, MonitorId, MonitorId) {
+        let mut wm = Wm::new(crate::backend::WaylandBackendData::default());
+        wm.core.state.model.tags.num_tags = 3;
+        let left = wm.core.state.model.monitors.push(
+            MonitorBuilder::new()
+                .named("LEFT")
+                .monitor_rect(Rect::new(0, 0, 1920, 1080))
+                .bar(0, false)
+                .tag_count(3)
+                .selected_tags(TagMask::single(1).unwrap())
+                .build(),
+        );
+        let right = wm.core.state.model.monitors.push(
+            MonitorBuilder::new()
+                .named("RIGHT")
+                .monitor_rect(Rect::new(1920, 0, 1920, 1080))
+                .bar(0, false)
+                .tag_count(3)
+                .selected_tags(TagMask::single(1).unwrap())
+                .build(),
+        );
+        wm.core.state.model.monitors.set_selected(left);
+        (wm, left, right)
+    }
+
+    fn ordinary_client(id: u32, monitor: MonitorId, tags: TagMask) -> (Client, MonitorId) {
+        (
+            Client {
+                win: WindowId(id),
+                tags,
+                ..Client::default()
+            },
+            monitor,
+        )
+    }
+
+    #[test]
+    fn desktop_request_moves_ordinary_window_across_monitors_and_tags() {
+        let (mut wm, left, right) = two_monitor_wm();
+        let (client, monitor) = ordinary_client(1, left, TagMask::single(1).unwrap());
+        let win = add_selected_client(&mut wm.core.state.model, monitor, client);
+
+        {
+            let mut ctx = wm.test_ctx();
+            apply_space_assignment_request(&mut ctx, win, SpaceAssignment::Single(4));
+        }
+
+        assert_eq!(wm.core.state.model.monitor_of_client(win), Some(right));
+        let client = wm.core.state.model.client(win).unwrap();
+        assert_eq!(client.tags, TagMask::single(2).unwrap());
+        assert!(!client.is_sticky);
+    }
+
+    #[test]
+    fn all_desktops_marks_sticky_and_single_clears_it() {
+        let (mut wm, left, _right) = two_monitor_wm();
+        let (client, monitor) = ordinary_client(1, left, TagMask::single(1).unwrap());
+        let win = add_selected_client(&mut wm.core.state.model, monitor, client);
+
+        {
+            let mut ctx = wm.test_ctx();
+            apply_space_assignment_request(&mut ctx, win, SpaceAssignment::All);
+        }
+        assert!(wm.core.state.model.client(win).unwrap().is_sticky);
+
+        {
+            let mut ctx = wm.test_ctx();
+            apply_space_assignment_request(&mut ctx, win, SpaceAssignment::Single(1));
+        }
+        let client = wm.core.state.model.client(win).unwrap();
+        assert!(!client.is_sticky);
+        assert_eq!(client.tags, TagMask::single(2).unwrap());
+    }
+
+    #[test]
+    fn out_of_range_desktop_and_unknown_window_are_ignored() {
+        let (mut wm, left, _right) = two_monitor_wm();
+        let (client, monitor) = ordinary_client(1, left, TagMask::single(1).unwrap());
+        let win = add_selected_client(&mut wm.core.state.model, monitor, client);
+
+        {
+            let mut ctx = wm.test_ctx();
+            apply_space_assignment_request(&mut ctx, win, SpaceAssignment::Single(99));
+            apply_space_assignment_request(&mut ctx, WindowId(404), SpaceAssignment::All);
+        }
+
+        assert_eq!(wm.core.state.model.monitor_of_client(win), Some(left));
+        let client = wm.core.state.model.client(win).unwrap();
+        assert_eq!(client.tags, TagMask::single(1).unwrap());
+        assert!(!client.is_sticky);
+    }
+
+    #[test]
+    fn desktop_request_restores_scratchpad_to_requested_place() {
+        let (mut wm, left, right) = two_monitor_wm();
+        let mut client = Client {
+            win: WindowId(1),
+            tags: TagMask::single(1).unwrap(),
+            ..Client::default()
+        };
+        client
+            .promote_to_scratchpad(left, "notes", None, 1920, 1080)
+            .unwrap();
+        let win = add_client(&mut wm.core.state.model, left, client);
+
+        {
+            let mut ctx = wm.test_ctx();
+            apply_space_assignment_request(&mut ctx, win, SpaceAssignment::Single(4));
+        }
+
+        assert_eq!(wm.core.state.model.monitor_of_client(win), Some(right));
+        let client = wm.core.state.model.client(win).unwrap();
+        assert!(!client.is_scratchpad());
+        assert_eq!(client.tags, TagMask::single(2).unwrap());
     }
 }

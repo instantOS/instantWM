@@ -220,6 +220,8 @@ pub struct WaylandNativeState {
     pub xwm: Option<X11Wm>,
     pub xdisplay: Option<u32>,
     pub(crate) xwayland_session: Option<crate::backend::wayland::session::xwayland::XWaylandSession>,
+    /// Lazy connection to XWayland for property queries Smithay does not expose.
+    pub(super) x11_property_query: Option<super::xwayland::X11PropertyQuery>,
 
     // -- Internal state --
     pub(super) next_window_id: u32,
@@ -653,6 +655,7 @@ impl WaylandState {
                 xwm: None,
                 xdisplay: None,
                 xwayland_session: None,
+                x11_property_query: None,
                 next_window_id: 1,
                 pending_commit_clients: Vec::new(),
                 geometry_sync: HashMap::new(),

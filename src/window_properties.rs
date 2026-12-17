@@ -159,7 +159,7 @@ impl PropertyChoice {
     fn apply(&self, ctx: &mut WmCtx<'_>, win: WindowId) -> Result<(), String> {
         match self {
             Self::Lock(_) => crate::toggles::toggle_locked(ctx, win),
-            Self::Sticky(_) => crate::toggles::toggle_sticky(ctx.core_mut(), win),
+            Self::Sticky(_) => crate::toggles::toggle_sticky(ctx, win),
             Self::Placement(_) => crate::floating::toggle_client_floating(ctx, win),
             Self::FakePolicy(_) => {
                 crate::client::fullscreen::toggle_client_fake_fullscreen(ctx, win)

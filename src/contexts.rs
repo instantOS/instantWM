@@ -434,33 +434,48 @@ impl<'a> WmCtx<'a> {
         self.set_border_width(win, width);
     }
 
-    /// Update root EWMH workspace/tag properties. X11 only; no-op on Wayland.
+    /// Update workspace/tag EWMH properties for every managed window.
+    ///
+    /// On X11 this refreshes the root workspace properties and
+    /// `_NET_WM_DESKTOP`. On Wayland there is no root EWMH connection; this
+    /// refreshes the per-window `_NET_WM_DESKTOP` of every XWayland window.
     pub fn update_ewmh_desktop_props(&mut self) {
-        if let WmCtx::X11(ctx) = self {
-            crate::backend::x11::update_ewmh_desktop_props(
+        match self {
+            WmCtx::X11(ctx) => crate::backend::x11::update_ewmh_desktop_props(
                 &ctx.core.state,
                 &ctx.x11,
                 ctx.x11_runtime,
-            );
+            ),
+            WmCtx::Wayland(ctx) => {
+                let state = &*ctx.wayland.state;
+                state
+                    .native
+                    .sync_all_space_assignments(&state.wm.core.state);
+            }
         }
     }
 
     pub(crate) fn update_desktop_topology(&self) {
-        if let WmCtx::X11(ctx) = self {
-            crate::backend::x11::properties::update_desktop_topology(
+        match self {
+            WmCtx::X11(ctx) => crate::backend::x11::properties::update_desktop_topology(
                 &ctx.core.state,
                 &ctx.x11,
                 ctx.x11_runtime,
-            );
+            ),
+            WmCtx::Wayland(ctx) => {
+                let state = &*ctx.wayland.state;
+                state
+                    .native
+                    .sync_all_space_assignments(&state.wm.core.state);
+            }
         }
     }
 
-    /// Persist a client's tag assignment in backend-native state after the
+    /// Mirror a client's tag assignment into backend-native state after the
     /// model changed it.
     ///
-    /// X11 mirrors tags into `_INSTANTWM_TAGS` so external tools can read
-    /// them. Wayland has no equivalent client-visible protocol state, so this
-    /// is a no-op there.
+    /// X11 mirrors tags into `_INSTANTWM_TAGS` and `_NET_WM_DESKTOP`; Wayland
+    /// mirrors it into XWayland-only `_NET_WM_DESKTOP` for managed X11 clients.
     pub fn sync_client_tag_props(&mut self, win: WindowId) {
         match self {
             WmCtx::X11(ctx) => crate::backend::x11::set_client_tag_prop(
@@ -469,7 +484,12 @@ impl<'a> WmCtx<'a> {
                 ctx.x11_runtime,
                 win,
             ),
-            WmCtx::Wayland(_) => {}
+            WmCtx::Wayland(ctx) => {
+                let state = &*ctx.wayland.state;
+                state
+                    .native
+                    .sync_space_assignment(&state.wm.core.state, win);
+            }
         }
     }
 

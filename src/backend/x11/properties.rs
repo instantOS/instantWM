@@ -99,7 +99,11 @@ fn write_client_info(
 
 /// EWMH desktop index of `client`'s first tag on `monitor`, or `u32::MAX` for
 /// clients that are present on every desktop.
-fn ewmh_desktop(state: &crate::core_state::CoreState, monitor: &Monitor, client: &Client) -> u32 {
+pub(crate) fn ewmh_desktop(
+    state: &crate::core_state::CoreState,
+    monitor: &Monitor,
+    client: &Client,
+) -> u32 {
     if client.is_sticky || client.is_scratchpad() {
         return u32::MAX;
     }

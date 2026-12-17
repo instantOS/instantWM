@@ -241,6 +241,8 @@ fn handle_update_properties(
     if crate::client::update_window_properties(ctx.core_mut(), win, properties) {
         crate::focus::refresh_focus_after_selection(ctx, previous_focus, None);
     }
+    // Rule refreshes can retag or move a client after its original map.
+    ctx.sync_client_tag_props(win);
 }
 
 fn handle_update_transient_for(
@@ -494,6 +496,16 @@ fn handle_map_window(
     let Some(element) = wl_state.native.find_window(win).cloned() else {
         return;
     };
+    let initial_space_assignment = element.x11_surface().and_then(|surface| {
+        let assignment = surface.space_assignment();
+        match assignment {
+            smithay::xwayland::xwm::SpaceAssignment::Single(0) => wl_state
+                .native
+                .has_explicit_net_wm_desktop(surface.window_id())
+                .then_some(assignment),
+            _ => Some(assignment),
+        }
+    });
     let client_side_decorations = element.wl_surface().is_some_and(|surface| {
         crate::backend::wayland::compositor::client_side_decorations(&surface)
     });
@@ -527,6 +539,9 @@ fn handle_map_window(
     let position_is_explicit = rule_outcome
         .position
         .position_is_explicit(initial_position_is_explicit);
+    if let Some(assignment) = initial_space_assignment {
+        apply_initial_space_assignment(state, win, assignment);
+    }
 
     if state.config.window.decor_hints
         && let Some(decorated) = element
@@ -566,7 +581,50 @@ fn handle_map_window(
     }
     wl_state.native.sync_window_presentation(state, win);
     wl_state.native.refresh_foreign_toplevel(state, win);
+    wl_state.native.sync_space_assignment(state, win);
     wl_state.native.request_space_sync();
+}
+
+/// Apply an X11 client's pre-map `_NET_WM_DESKTOP` hint, matching the native
+/// X11 backend: scratchpad roles established by rules take precedence, and the
+/// hint overrides rule-assigned tags/monitors otherwise.
+fn apply_initial_space_assignment(
+    state: &mut crate::core_state::CoreState,
+    win: crate::types::WindowId,
+    assignment: smithay::xwayland::xwm::SpaceAssignment,
+) {
+    use smithay::xwayland::xwm::SpaceAssignment;
+
+    let Some(view) = state.model.client_view(win) else {
+        return;
+    };
+    if view.client.is_scratchpad() {
+        return;
+    }
+
+    match assignment {
+        SpaceAssignment::All => {
+            if let Some(client) = state.model.client_mut(win) {
+                client.is_sticky = true;
+            }
+        }
+        SpaceAssignment::Single(desktop) => {
+            let Some((monitor_id, tag_index)) =
+                crate::backend::x11::properties::monitor_tag_for_desktop(&state.model, desktop)
+            else {
+                return;
+            };
+            let Some(tags) = crate::types::TagMask::single(tag_index) else {
+                return;
+            };
+            let Some(client) = state.model.client_mut(win) else {
+                return;
+            };
+            client.is_sticky = false;
+            client.set_tag_mask(tags);
+            let _ = state.model.reassign_client_monitor(win, monitor_id);
+        }
+    }
 }
 
 fn apply_initial_surface_presentation(

@@ -228,7 +228,7 @@ define_named_actions!(
         crate::toggles::set_bottom_bar_shown(ctx, shown);
     } },
     ToggleFloating => { name: "toggle_floating", doc: "toggle focused window between tiled and floating", run: |ctx| { toggle_floating(ctx); } },
-    ToggleSticky => { name: "toggle_sticky", doc: "toggle sticky (visible on all tags)", run: |ctx| { with_selected_win(ctx, |ctx, win| toggle_sticky(ctx.core_mut(), win)); } },
+    ToggleSticky => { name: "toggle_sticky", doc: "toggle sticky (visible on all tags)", run: |ctx| { with_selected_win(ctx, toggle_sticky); } },
     ToggleLocked => { name: "toggle_locked", doc: "lock or unlock the focused window against close requests", run: |ctx| { with_selected_win(ctx, crate::toggles::toggle_locked); } },
     ConfigSet(ConfigAssignment) => { name: "config_set", overview: Preserve, doc: "set a runtime config value (e.g. config_set layout.inner_gap 12)", run: |ctx, assignment| { let effect = crate::config::runtime::set_runtime_field(&mut ctx.core_mut().state, &assignment.key, assignment.value.clone())?; apply_config_effect(ctx, effect); } },
     ConfigToggle(String) => { name: "config_toggle", overview: Preserve, doc: "flip a boolean runtime config value (e.g. config_toggle window.decor_hints)", run: |ctx, key| { let (effect, _) = crate::config::runtime::toggle_runtime_field(&mut ctx.core_mut().state, key)?; apply_config_effect(ctx, effect); } },
