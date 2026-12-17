@@ -809,6 +809,17 @@ impl KeyboardGrab<WaylandState> for StickyGrab {
         handle.set_focus(state, self.0.focus.clone(), serial);
         handle.input(state, key, pressed, modifiers, serial, time);
     }
+    fn input_repeat(
+        &mut self,
+        state: &mut WaylandState,
+        handle: &mut KeyboardInnerHandle<'_, WaylandState>,
+        keycode: Keycode,
+        serial: Serial,
+        time: InputTime,
+    ) {
+        handle.set_focus(state, self.0.focus.clone(), serial);
+        handle.input_repeat(state, keycode, serial, time);
+    }
     fn set_focus(
         &mut self,
         _: &mut WaylandState,

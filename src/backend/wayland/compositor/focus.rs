@@ -407,6 +407,33 @@ impl<'a> WindowKeyboardTarget<'a> {
         }
     }
 
+    fn key_repeat(
+        self,
+        seat: &Seat<WaylandState>,
+        data: &mut WaylandState,
+        key: KeysymHandle<'_>,
+        serial: Serial,
+        time: InputTime,
+    ) {
+        match self {
+            Self::XWayland(x11) => {
+                smithay::input::keyboard::KeyboardTarget::key_repeat(
+                    x11, seat, data, key, serial, time,
+                );
+            }
+            Self::Wayland(surface) => {
+                smithay::input::keyboard::KeyboardTarget::key_repeat(
+                    surface.as_ref(),
+                    seat,
+                    data,
+                    key,
+                    serial,
+                    time,
+                );
+            }
+        }
+    }
+
     fn modifiers(
         self,
         seat: &Seat<WaylandState>,
@@ -507,6 +534,38 @@ impl smithay::input::keyboard::KeyboardTarget<WaylandState> for KeyboardFocusTar
                     data,
                     key,
                     state,
+                    serial,
+                    time,
+                );
+            }
+        }
+    }
+
+    fn key_repeat(
+        &self,
+        seat: &Seat<WaylandState>,
+        data: &mut WaylandState,
+        key: KeysymHandle<'_>,
+        serial: Serial,
+        time: InputTime,
+    ) {
+        match self {
+            KeyboardFocusTarget::Window(w) => {
+                if let Some(target) = WindowKeyboardTarget::for_window(w) {
+                    target.key_repeat(seat, data, key, serial, time);
+                }
+            }
+            KeyboardFocusTarget::WlSurface(surface) => {
+                smithay::input::keyboard::KeyboardTarget::key_repeat(
+                    surface, seat, data, key, serial, time,
+                );
+            }
+            KeyboardFocusTarget::Popup(p) => {
+                smithay::input::keyboard::KeyboardTarget::key_repeat(
+                    p.wl_surface(),
+                    seat,
+                    data,
+                    key,
                     serial,
                     time,
                 );

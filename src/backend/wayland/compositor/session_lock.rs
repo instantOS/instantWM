@@ -346,6 +346,17 @@ mod session_lock_focus_tests {
             handle.input(data, keycode, state, modifiers, serial, time);
         }
 
+        fn input_repeat(
+            &mut self,
+            data: &mut WaylandState,
+            handle: &mut KeyboardInnerHandle<'_, WaylandState>,
+            keycode: Keycode,
+            serial: Serial,
+            time: InputTime,
+        ) {
+            handle.input_repeat(data, keycode, serial, time);
+        }
+
         fn set_focus(
             &mut self,
             _: &mut WaylandState,
