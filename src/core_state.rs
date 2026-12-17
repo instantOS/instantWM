@@ -358,6 +358,7 @@ pub struct EffectiveConfig {
     pub exec_once: Vec<String>,
     pub exec: Vec<String>,
     pub hooks: Vec<crate::config::hooks::Hook>,
+    pub tablet_buttons: Vec<crate::config::tablet_buttons::TabletButton>,
 }
 
 impl EffectiveConfig {

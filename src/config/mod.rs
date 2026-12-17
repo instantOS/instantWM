@@ -10,6 +10,7 @@
 //! | [`keybind_config`] | TOML `[[keybinds]]` parsing and merging                 |
 //! | [`buttons`]       | Mouse button bindings (`get_buttons`)                   |
 //! | [`rules`]         | Window rules (`get_rules`)                              |
+//! | [`tablet_buttons`] | TOML `[[tablet_buttons]]` pad-button bindings          |
 //! | [`keysyms`]       | X11 keysym constants (re-exported via `use keysyms::*`) |
 //!
 //! # Quick-start: changing things
@@ -32,6 +33,7 @@ pub mod keysyms;
 pub(crate) mod persist;
 pub mod rules;
 pub mod runtime;
+pub mod tablet_buttons;
 
 // ---------------------------------------------------------------------------
 // Module-level constants
@@ -277,6 +279,8 @@ pub fn resolve_config(
     }
     .validated()?;
     let hooks = hooks::resolve_hooks(std::mem::take(&mut user.hooks))?;
+    let tablet_buttons =
+        tablet_buttons::resolve_tablet_buttons(std::mem::take(&mut user.tablet_buttons))?;
     let mut keyboard = user.keyboard;
     if keyboard.layouts.is_empty() {
         let layout = env::var("XKB_DEFAULT_LAYOUT").unwrap_or_default();
@@ -331,6 +335,7 @@ pub fn resolve_config(
         exec_once: user.exec_once,
         exec: user.exec,
         hooks,
+        tablet_buttons,
     })
 }
 

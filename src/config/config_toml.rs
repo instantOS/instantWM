@@ -158,6 +158,9 @@ pub struct UserConfig {
     /// Actions to run in response to events such as monitor hotplug.
     #[serde(default)]
     pub hooks: Vec<crate::config::hooks::HookSpec>,
+    /// Tablet pad button bindings (`[[tablet_buttons]]`).
+    #[serde(default)]
+    pub tablet_buttons: Vec<crate::config::tablet_buttons::TabletButtonSpec>,
 }
 
 /// Status bar settings shared by the user schema and effective configuration.
@@ -995,7 +998,7 @@ pub fn generate_commented_config() -> String {
         "# Use `instantwm --print-config` to see the full default config with all values.\n",
     );
     out.push_str("# Use `instantwm --list-actions` to see valid action names for keybinds.\n");
-    out.push_str("#\n\n");
+    out.push_str("#\n# Tablet pad buttons can run the same actions:\n#\n#     [[tablet_buttons]]\n#     button = 0\n#     # device = \"event12\"  # optional libinput sysname or device name\n#     action = \"toggle_overview\"\n#\n\n");
 
     for line in full.lines() {
         if line.trim().is_empty() {
@@ -1729,6 +1732,13 @@ mod schema_tests {
             template.contains("keeping your own `[[desktop_keybinds]]` entries"),
             "{template}"
         );
+    }
+
+    #[test]
+    fn commented_config_documents_tablet_pad_bindings() {
+        let template = generate_commented_config();
+        assert!(template.contains("[[tablet_buttons]]"), "{template}");
+        assert!(template.contains("button = 0"), "{template}");
     }
 
     #[test]

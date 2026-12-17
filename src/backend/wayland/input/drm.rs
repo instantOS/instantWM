@@ -1,9 +1,9 @@
 //! DRM/libinput-specific input handling.
 
 use smithay::backend::input::{
-    AbsolutePositionEvent, Axis, Device as InputDevice, Event, InputEvent, PointerAxisEvent,
-    PointerButtonEvent, PointerMotionEvent, ProximityState, Switch, SwitchState, SwitchToggleEvent,
-    TabletToolEvent, TabletToolProximityEvent, TouchEvent,
+    AbsolutePositionEvent, Axis, ButtonState, Device as InputDevice, Event, InputEvent,
+    PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, ProximityState, Switch, SwitchState,
+    SwitchToggleEvent, TabletPadButtonEvent, TabletToolEvent, TabletToolProximityEvent, TouchEvent,
 };
 use smithay::backend::input::{
     GestureBeginEvent as GestureBeginTrait, GestureEndEvent as GestureEndTrait,
@@ -534,6 +534,10 @@ pub fn dispatch_libinput_event(
             handle_tablet_tool_button(state, &event);
             LibinputEventOutcome::Activity
         }
+        InputEvent::TabletPadButton { event } => {
+            handle_tablet_pad_button(state, &event);
+            LibinputEventOutcome::Activity
+        }
         _ => LibinputEventOutcome::Ignored,
     }
 }
@@ -727,6 +731,34 @@ fn handle_tablet_tool_button(
 
         tool.frame(state, event.time());
     }
+}
+
+fn handle_tablet_pad_button(
+    state: &mut WaylandState,
+    event: &<LibinputInputBackend as smithay::backend::input::InputBackend>::TabletPadButtonEvent,
+) {
+    // A locked session must not run compositor shortcuts from pad buttons.
+    if TabletPadButtonEvent::button_state(event) != ButtonState::Pressed || state.native.is_locked()
+    {
+        return;
+    }
+    let device = event.device();
+    let name = device.name();
+    let action = {
+        let bindings = &state.wm.core.state.config.tablet_buttons;
+        crate::config::tablet_buttons::find_tablet_button(
+            bindings,
+            device.sysname(),
+            &name,
+            event.button(),
+        )
+        .map(|binding| binding.action.clone())
+    };
+    let Some(action) = action else {
+        return;
+    };
+    let mut ctx = state.ctx();
+    crate::actions::execute_key_action(&mut ctx, &action);
 }
 
 #[cfg(test)]
