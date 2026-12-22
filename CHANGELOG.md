@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0](https://github.com/instantOS/instantWM/compare/v0.10.0...v0.11.0) - 2026-12-22
+
+### Added
+
+- honor client-side decorations and Xwayland reservations
+- advertise tiled_* states for tiled windows
+- persist instantwmctl edits in config.toml
+- bind tablet pad buttons to keybind actions
+- mirror and honor _NET_WM_DESKTOP for XWayland windows
+
+### Changed
+
+- split randr into focused submodules
+- split DrawContext image and color concerns
+
+### Fixed
+
+- prevent portal backend name replacement
+- preserve panel settings across docked lid reopen
+- bump xwayland thing
+- don't advertise maximized/fullscreen without a size
+- kill the test Xwayland via its pidfd, not SO_PEERCRED
+- forward compositor-side key repeat to focused targets
+
+### Other
+
+- fix ci deps
+- Merge branch 'dev'
+- update stuff
+- Merge branch 'dev' of https://github.com/instantOS/instantWM into dev
+- fix systray outside click thingy
+- Merge branch 'dev' of github.com:instantOS/instantWM into dev
+- drain peer teardown before cleanup assertions
+- rebase smithay fork onto cursor buffer security fix
+
 ## [0.10.0](https://github.com/instantOS/instantWM/compare/v0.9.0...v0.10.0) - 2026-12-04
 
 ### Added
