@@ -877,7 +877,12 @@ impl XwmHandler for WaylandState {
         _parent: Option<smithay::xwayland::X11Surface>,
     ) {
         if let Some(win) = self.native.window_id_for_x11_surface(&window) {
-            self.request_window_focus(win);
+            // `_NET_ACTIVE_WINDOW` is an explicit activation request (for
+            // example from a single-instance X11 app). Ordinary focus only
+            // resolves targets on the selected monitor, so an Xwayland window
+            // on another output would otherwise be ignored.
+            self.native
+                .push_command(super::super::commands::WmCommand::ActivateExplicit(win));
         }
     }
 

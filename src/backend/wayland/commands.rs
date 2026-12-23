@@ -171,8 +171,13 @@ pub enum WmCommand {
     UnmanageWindow(WindowId),
     /// Request activation with an xdg-activation token.
     ActivateWindow(WindowId),
-    /// Switch to a window selected by a foreign-toplevel client.
-    ActivateForeignToplevel(WindowId),
+    /// Activate a window from an explicit external request such as a
+    /// foreign-toplevel client or an Xwayland `_NET_ACTIVE_WINDOW` message.
+    ///
+    /// Unlike [`Self::ActivateWindow`], this restores minimized windows and
+    /// always reveals the window's tags instead of marking an invisible target
+    /// urgent.
+    ActivateExplicit(WindowId),
     /// Pointer motion event.
     PointerMotion(PointerMotionCommand),
     /// Pointer button event.

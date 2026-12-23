@@ -33,8 +33,8 @@ pub(crate) fn drain_command_queue(state: &mut WaylandState) {
             WmCommand::ActivateWindow(win) => {
                 handle_activate_window(&mut state.ctx(), win);
             }
-            WmCommand::ActivateForeignToplevel(win) => {
-                handle_foreign_toplevel_activation(&mut state.ctx(), win);
+            WmCommand::ActivateExplicit(win) => {
+                handle_explicit_activation(&mut state.ctx(), win);
             }
             WmCommand::PointerMotion(motion) => {
                 if let (Some(pointer), Some(keyboard)) = (
@@ -874,7 +874,7 @@ fn handle_activate_window(ctx: &mut WmCtx, win: crate::types::WindowId) {
     }
 }
 
-fn handle_foreign_toplevel_activation(ctx: &mut WmCtx, win: crate::types::WindowId) {
+fn handle_explicit_activation(ctx: &mut WmCtx, win: crate::types::WindowId) {
     let Some(client) = ctx.core().state.model.client(win) else {
         return;
     };
