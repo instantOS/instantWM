@@ -210,6 +210,45 @@ fn connect_native_window(
 }
 
 #[test]
+fn xdg_activation_switches_to_visible_window_on_another_output() {
+    let (mut event_loop, mut state) = crate::test_support::new_compositor();
+    let (_conn, _queue, _client, win) = connect_native_window(&mut event_loop, &mut state);
+
+    let model = &mut state.wm.core.state.model;
+    model.tags.num_tags = 2;
+    let first = push_monitor(model);
+    let target_tag = TagMask::single(1).unwrap();
+    let target = model.monitors.push(
+        MonitorBuilder::new()
+            .tag_count(2)
+            .selected_tags(target_tag)
+            .build(),
+    );
+    model.monitors.set_selected(first);
+    add_client(
+        model,
+        target,
+        Client {
+            win,
+            tags: target_tag,
+            ..Client::default()
+        },
+    );
+
+    state
+        .native
+        .push_command(crate::backend::wayland::commands::WmCommand::ActivateWindow(win));
+    crate::backend::wayland::runtime::dispatch::drain_command_queue(&mut state);
+
+    let model = &state.wm.core.state.model;
+    let monitor = model.expect_selected_monitor();
+    assert_eq!(monitor.id(), target);
+    assert_eq!(monitor.visible_tags(), target_tag);
+    assert_eq!(model.selected_win(), Some(win));
+    assert!(state.is_seat_focused_on(win));
+}
+
+#[test]
 fn foreign_toplevel_activation_restores_window_on_another_output_and_tag() {
     let (mut event_loop, mut state) = crate::test_support::new_compositor();
     let (conn, mut queue, mut client, win) = connect_native_window(&mut event_loop, &mut state);
